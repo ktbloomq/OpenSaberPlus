@@ -11,8 +11,12 @@ extends Control
 
 const PROBE_VERSION := "0.1.0"
 const FLICK_REPS := 5
-const FLICK_INTERVAL_USEC := 1_500_000
-const COUNT_IN := 4
+## Every action is one 3-beat bar: beat 1 = "read" cue (if the action changed) or low tick,
+## beat 2 = low tick, beat 3 = HIGH beep = do it. The next bar's beat 1 is your recovery beat.
+const FLICK_BPM := 100.0 # 0.6 s per beat, 1.8 s per slash
+const STREAM_BPM := 120.0 # quarter notes = 2 slashes/s, eighth notes = 4 slashes/s
+const STREAM_LEN := 16
+const LEAD_IN_USEC := 2_500_000 # time to read the instructions before the first beat
 const STILL_SECONDS := 60
 const GRIP_SECONDS := 10
 const MAX_AXES := 6 # JOY_AXIS_SDL_MAX
@@ -23,15 +27,15 @@ const BUTTON_NAMES: PackedStringArray = ["A/south", "B/east", "X/west", "Y/north
 	"DPAD_RIGHT", "MISC1", "PADDLE1", "PADDLE2", "PADDLE3", "PADDLE4", "TOUCHPAD", "MISC2", "MISC3", "MISC4", "MISC5", "MISC6"]
 const AXIS_NAMES: PackedStringArray = ["LX", "LY", "RX", "RY", "TRIG_L", "TRIG_R"]
 
-enum Mode { IDLE, CALIBRATING, TIMED, PROMPTED, FREE }
+enum Mode { IDLE, CALIBRATING, PROMPTED, FREE }
 
 var out_dir: String = ""
 var trace := TraceIO.new()
 var mode: Mode = Mode.IDLE
 var session_name: String = ""
 var session_end_usec: int = 0
-var prompts: Array[Dictionary] = [] # {target:int, hand:String, dir:int, shown:bool, fired:bool}
-var ticks: Array[int] = []
+var beats: Array[Dictionary] = [] # see _beat(); consumed in order by _update_session
+var session_title: String = ""
 var last_values: Dictionary = {} # dev -> [gyro, accel, buttons]
 var rate_counts: Dictionary = {} # dev -> int (distinct samples in current window)
 var rates: Dictionary = {} # dev -> float (last full-second rate)
@@ -46,6 +50,8 @@ var _status: Label
 var _flash: ColorRect
 var _player_tick: AudioStreamPlayer
 var _player_go: AudioStreamPlayer
+var _player_cue: AudioStreamPlayer
+var _player_end: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -223,9 +229,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_C:
 			_start_calibration()
 		KEY_1:
-			_start_timed("still", STILL_SECONDS, "Put BOTH Joy-Cons flat on a table. Don't touch them.")
+			_start_hold("rest", STILL_SECONDS, "Rest",
+				"Lay BOTH Joy-Cons flat on the table and let go.\nWait for the start beep. They must not move until the end chime.")
 		KEY_2:
-			_start_timed("grip", GRIP_SECONDS, "Hold both Joy-Cons upright, like sword hilts, pointed at the screen. Stay still.")
+			_start_hold("ready_stance", GRIP_SECONDS, "Ready stance",
+				"Hold BOTH Joy-Cons like sword hilts: upright, centred in front of you,\npointing at the screen, ready to slash. Keep still until the end chime.")
 		KEY_3:
 			_start_flicks("L")
 		KEY_4:
@@ -238,9 +246,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if mode == Mode.FREE:
 				_finish_session("done")
 			elif mode == Mode.IDLE:
-				_start_session("free")
-				mode = Mode.FREE
-				_prompt.text = "Free recording. Press 7 to stop."
+				if _start_session("free"):
+					mode = Mode.FREE
+					_prompt.text = "Free recording.\nPress 7 again to stop."
 		KEY_V:
 			_vibrate_all()
 
@@ -274,22 +282,94 @@ func _finish_session(result: String) -> void:
 		print(status_msg)
 		_refresh_files()
 	mode = Mode.IDLE
-	prompts.clear()
-	ticks.clear()
+	beats.clear()
 	if _prompt != null:
-		_prompt.text = "Ready"
+		_prompt.text = "Ready" if result != "aborted" else "Stopped. Ready"
+		_prompt.modulate = Color(1, 1, 1)
 
 
-func _start_timed(p_name: String, seconds: int, instruction: String) -> void:
+# ---- beat schedules (static, so the self-test can check them without a window)
+
+static func beat_usec(bpm: float) -> int:
+	return int(round(60_000_000.0 / bpm))
+
+
+## sound: "cue" (new action: read the screen), "tick" (low, keeps tempo), "go" (high: do it now),
+## "end" (session over). action=true marks the instant the movement should happen; those become
+## "prompt" events in the trace.
+static func _beat(t: int, sound: String, text: String, action: bool = false, hand: String = "", dir: int = -1) -> Dictionary:
+	return {"t": t, "sound": sound, "text": text, "action": action, "hand": hand, "dir": dir, "done": false}
+
+
+static func hand_word(hand: String) -> String:
+	return "LEFT" if hand == "L" else "RIGHT"
+
+
+## One 3-beat bar per slash. Beat 1 is the read cue whenever the direction differs from the
+## previous slash (always for the first), otherwise a plain low tick.
+static func flick_schedule(hand: String, dirs: Array[int], t0: int, bpm: float = FLICK_BPM) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var b := beat_usec(bpm)
+	var t := t0
+	var prev := -1
+	for i in dirs.size():
+		var d := dirs[i]
+		var arrow := TraceIO.DIR_ARROWS[d]
+		var head := "%s hand  %s   (%d/%d)" % [hand_word(hand), arrow, i + 1, dirs.size()]
+		out.append(_beat(t, "cue" if d != prev else "tick", head + "\nget ready"))
+		out.append(_beat(t + b, "tick", head + "\nget ready"))
+		out.append(_beat(t + 2 * b, "go", head + "\nSLASH", true, hand, d))
+		prev = d
+		t += 3 * b
+	out.append(_beat(t, "end", "Done!"))
+	return out
+
+
+## Stream = one action ("alternate down/up"), so one count-in: cue, tick, tick, then a high beep on
+## every slash. Part 1 on quarter notes (2/s), part 2 on eighth notes (4/s) at the same tempo, with
+## a fresh cue bar because the action changed.
+static func stream_schedule(hand: String, t0: int, bpm: float = STREAM_BPM, count: int = STREAM_LEN) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var q := beat_usec(bpm)
+	var t := t0
+	for part in 2:
+		var step := q if part == 0 else q / 2
+		var speed := "quarter notes, 2 per second" if part == 0 else "eighth notes, 4 per second"
+		var head := "%s hand: alternate ↓ ↑ on every high beep\n(%s)" % [hand_word(hand), speed]
+		out.append(_beat(t, "cue", head))
+		out.append(_beat(t + q, "tick", head))
+		out.append(_beat(t + 2 * q, "tick", head))
+		t += 3 * q
+		for i in count:
+			var d := 1 if i % 2 == 0 else 0 # start with down
+			out.append(_beat(t, "go", "%s   %s" % [hand_word(hand), TraceIO.DIR_ARROWS[d]], true, hand, d))
+			t += step
+		t += 2 * q # two beats of rest before the next part
+	out.append(_beat(t, "end", "Done!"))
+	return out
+
+
+## Hold sessions (rest, ready stance): cue, tick, tick, high = recording window starts; end chime.
+static func hold_schedule(title: String, seconds: int, t0: int, bpm: float = FLICK_BPM) -> Array[Dictionary]:
+	var b := beat_usec(bpm)
+	var out: Array[Dictionary] = []
+	out.append(_beat(t0, "cue", title + ": get into position"))
+	out.append(_beat(t0 + b, "tick", title + ": get into position"))
+	out.append(_beat(t0 + 2 * b, "tick", title + ": get into position"))
+	out.append(_beat(t0 + 3 * b, "go", title + ": hold still", true))
+	out.append(_beat(t0 + 3 * b + seconds * 1_000_000, "end", "Done!"))
+	return out
+
+
+func _start_hold(p_name: String, seconds: int, title: String, instruction: String) -> void:
 	if not _start_session(p_name):
 		return
-	mode = Mode.TIMED
-	session_end_usec = Time.get_ticks_usec() + seconds * 1_000_000
-	_prompt.text = instruction
-	trace.event(Time.get_ticks_usec(), "phase", {"phase": "start", "instruction": instruction, "seconds": seconds})
+	_run_schedule(title, instruction, hold_schedule(title, seconds, Time.get_ticks_usec() + LEAD_IN_USEC))
 
 
 func _start_flicks(hand: String) -> void:
+	if not _start_session("flicks_" + hand):
+		return
 	var dirs: Array[int] = []
 	for rep in FLICK_REPS:
 		for d in 8:
@@ -301,74 +381,75 @@ func _start_flicks(hand: String) -> void:
 		var tmp := dirs[i]
 		dirs[i] = dirs[j]
 		dirs[j] = tmp
-	_schedule("flicks_" + hand, hand, dirs, FLICK_INTERVAL_USEC)
+	_run_schedule("Single slashes, %s hand" % hand_word(hand),
+		"Start in the ready stance. Each slash is 3 beeps: low, low, HIGH.\nA chime on beat 1 means a NEW direction: read the arrow.\nSlash on the HIGH beep, then come back to the ready stance.",
+		flick_schedule(hand, dirs, Time.get_ticks_usec() + LEAD_IN_USEC))
 
 
 func _start_stream(hand: String) -> void:
-	# 16 alternating down/up at 2 per second, a short gap, then 16 at 4 per second.
 	if not _start_session("stream_" + hand):
 		return
-	var now := Time.get_ticks_usec()
-	var t := now + 2_000_000
-	_add_count_in(t, 500_000)
-	for i in 16:
-		prompts.append({"target": t + i * 500_000, "hand": hand, "dir": 1 if i % 2 == 0 else 0, "shown": false, "fired": false})
-	t += 16 * 500_000 + 2_000_000
-	_add_count_in(t, 250_000)
-	for i in 16:
-		prompts.append({"target": t + i * 250_000, "hand": hand, "dir": 1 if i % 2 == 0 else 0, "shown": false, "fired": false})
-	_begin_prompted("Alternate ↓ ↑ with your %s hand on each high click." % ("LEFT" if hand == "L" else "RIGHT"))
+	_run_schedule("Down-up streams, %s hand" % hand_word(hand),
+		"Chime, low, low, then slash on EVERY high beep: down, up, down, up...\nFirst at 2 per second, then a new chime and 4 per second.",
+		stream_schedule(hand, Time.get_ticks_usec() + LEAD_IN_USEC))
 
 
-func _schedule(p_name: String, hand: String, dirs: Array[int], interval: int) -> void:
-	if not _start_session(p_name):
-		return
-	var t := Time.get_ticks_usec() + 2_000_000 + COUNT_IN * interval
-	_add_count_in(t, interval)
-	for i in dirs.size():
-		prompts.append({"target": t + i * interval, "hand": hand, "dir": dirs[i], "shown": false, "fired": false})
-	_begin_prompted("Flick your %s Joy-Con in the shown direction ON the high click." % ("LEFT" if hand == "L" else "RIGHT"))
-
-
-func _add_count_in(first_target: int, interval: int) -> void:
-	for c in range(COUNT_IN, 0, -1):
-		ticks.append(first_target - c * interval)
-
-
-func _begin_prompted(instruction: String) -> void:
+func _run_schedule(title: String, instruction: String, schedule: Array[Dictionary]) -> void:
+	beats = schedule
+	session_title = title
 	mode = Mode.PROMPTED
-	_prompt.text = instruction
-	trace.event(Time.get_ticks_usec(), "phase", {"phase": "start", "instruction": instruction, "prompts": prompts.size()})
+	_prompt.text = title + "\n\n" + instruction
+	_prompt.modulate = Color(1, 1, 1)
+	var actions := 0
+	for b in beats:
+		actions += int(b["action"])
+	trace.event(Time.get_ticks_usec(), "phase", {"phase": "start", "title": title, "instruction": instruction, "actions": actions})
+
+
+func _play(sound: String) -> void:
+	match sound:
+		"cue":
+			_player_cue.play()
+		"tick":
+			_player_tick.play()
+		"go":
+			_player_go.play()
+		"end":
+			_player_end.play()
 
 
 func _update_session(now: int) -> void:
 	match mode:
-		Mode.TIMED:
-			var left := (session_end_usec - now) / 1_000_000
-			if _status != null:
-				_status.text = "%s: %d s left" % [session_name, left]
-			if now >= session_end_usec:
-				_finish_session("done")
 		Mode.PROMPTED:
-			while not ticks.is_empty() and now >= ticks[0]:
-				_player_tick.play()
-				trace.event(ticks[0], "tick", {"late_usec": now - ticks[0]})
-				ticks.pop_front()
-			var lead := 700_000
-			for p in prompts:
-				var target: int = p["target"]
-				if not p["shown"] and now >= target - lead:
-					p["shown"] = true
-					_prompt.text = "%s  %s" % [p["hand"], TraceIO.DIR_ARROWS[int(p["dir"])]]
-					_prompt.modulate = Color(0.7, 0.7, 0.7)
-				if not p["fired"] and now >= target:
-					p["fired"] = true
-					_player_go.play()
-					_prompt.modulate = Color(1, 1, 1)
+			# Fire every beat that is due (more than one if a frame was slow), in order.
+			for b in beats:
+				if b["done"]:
+					continue
+				var t: int = b["t"]
+				if now < t:
+					break
+				b["done"] = true
+				_play(b["sound"])
+				_prompt.text = b["text"]
+				_prompt.modulate = Color(1, 1, 1) if b["sound"] == "go" else Color(0.75, 0.75, 0.75)
+				if b["sound"] == "go":
 					flash_until_usec = now + 120_000
-					trace.event(target, "prompt", {"hand": p["hand"], "dir": p["dir"], "dir_name": TraceIO.DIR_NAMES[int(p["dir"])], "target": target, "late_usec": now - target})
-			if not prompts.is_empty() and prompts.back()["fired"] and now > int(prompts.back()["target"]) + 1_500_000:
-				_finish_session("done")
+				trace.event(t, "beat", {"sound": b["sound"], "late_usec": now - t})
+				if b["action"]:
+					var ev := {"target": t, "late_usec": now - t}
+					if b["dir"] >= 0:
+						ev["hand"] = b["hand"]
+						ev["dir"] = b["dir"]
+						ev["dir_name"] = TraceIO.DIR_NAMES[int(b["dir"])]
+						trace.event(t, "prompt", ev)
+					else:
+						trace.event(t, "hold_start", ev)
+				if b["sound"] == "end":
+					_finish_session("done")
+					return
+			if _status != null and not beats.is_empty():
+				var remaining := (int(beats.back()["t"]) - now) / 1_000_000
+				_status.text = "%s: %d s left (Esc to stop)" % [session_title, maxi(remaining, 0)]
 		Mode.CALIBRATING:
 			if now >= session_end_usec:
 				for dev in Input.get_connected_joypads():
@@ -376,6 +457,7 @@ func _update_session(now: int) -> void:
 						Input.stop_joy_motion_sensors_calibration(dev)
 					calibration_results[str(dev)] = _jsonable(Input.get_joy_motion_sensors_calibration(dev))
 				mode = Mode.IDLE
+				_player_end.play()
 				_prompt.text = "Calibrated. Ready"
 				status_msg = "Calibration: " + JSON.stringify(calibration_results)
 
@@ -393,7 +475,7 @@ func _start_calibration() -> void:
 		return
 	mode = Mode.CALIBRATING
 	session_end_usec = Time.get_ticks_usec() + 3_000_000
-	_prompt.text = "Calibrating: keep both Joy-Cons flat and still (3 s)"
+	_prompt.text = "Calibrating: lay both Joy-Cons flat on the table and let go (3 s)"
 
 
 func _vibrate_all() -> void:
@@ -472,9 +554,50 @@ func _self_test() -> bool:
 	for s: Dictionary in r["samples"]:
 		peak = maxf(peak, TraceIO.to_vec3(s["g"]).length())
 	ok = _check(absf(peak - 10.0) < 0.1, "peak gyro %.3f" % peak) and ok
+	ok = _check_schedules() and ok
 	var env := environment_report()
 	print("SELFTEST_ENV " + JSON.stringify(env))
 	print("SELFTEST %s %s" % ["PASS" if ok else "FAIL", p])
+	return ok
+
+
+## Rhythm rules for the prompted sessions (see the FLICK_BPM comment).
+func _check_schedules() -> bool:
+	var ok := true
+	var b := beat_usec(FLICK_BPM)
+	var dirs: Array[int] = [1, 1, 0, 3, 3, 3, 2]
+	var f := flick_schedule("R", dirs, 1_000_000)
+	var actions := f.filter(func(x: Dictionary) -> bool: return x["action"])
+	ok = _check(actions.size() == dirs.size(), "flicks: one action per direction") and ok
+	var even := true
+	var three := true
+	var cues_ok := true
+	for i in range(1, f.size()):
+		even = even and int(f[i]["t"]) - int(f[i - 1]["t"]) == b
+	for i in dirs.size():
+		var bar := f.slice(i * 3, i * 3 + 3)
+		three = three and bar[0]["sound"] in ["cue", "tick"] and bar[1]["sound"] == "tick" and bar[2]["sound"] == "go" and bar[2]["dir"] == dirs[i]
+		var want_cue := i == 0 or dirs[i] != dirs[i - 1]
+		cues_ok = cues_ok and (bar[0]["sound"] == "cue") == want_cue
+	ok = _check(even, "flicks: steady pulse, every beat %d ms apart (%.0f BPM)" % [b / 1000, FLICK_BPM]) and ok
+	ok = _check(three, "flicks: every bar is low/cue, low, HIGH with the slash on the HIGH beep") and ok
+	ok = _check(cues_ok, "flicks: chime on beat 1 exactly when the direction changes") and ok
+	ok = _check(f.back()["sound"] == "end", "flicks: ends with the end chime") and ok
+	var q := beat_usec(STREAM_BPM)
+	var s := stream_schedule("L", 0)
+	var gos := s.filter(func(x: Dictionary) -> bool: return x["sound"] == "go")
+	ok = _check(gos.size() == 2 * STREAM_LEN, "stream: %d slashes" % gos.size()) and ok
+	var part1 := s.slice(0, 3 + STREAM_LEN)
+	var part2 := s.slice(3 + STREAM_LEN, 6 + 2 * STREAM_LEN)
+	ok = _check(part1[0]["sound"] == "cue" and part1[1]["sound"] == "tick" and part1[2]["sound"] == "tick", "stream: count-in chime, low, low") and ok
+	ok = _check(int(part1[3]["t"]) - int(part1[2]["t"]) == q and int(part1[4]["t"]) - int(part1[3]["t"]) == q, "stream part 1: quarter notes at %.0f BPM" % STREAM_BPM) and ok
+	ok = _check(part2[0]["sound"] == "cue" and int(part2[4]["t"]) - int(part2[3]["t"]) == q / 2, "stream part 2: new chime, then eighth notes") and ok
+	var alt := true
+	for i in range(1, gos.size()):
+		alt = alt and (gos[i]["dir"] != gos[i - 1]["dir"] or i == STREAM_LEN)
+	ok = _check(alt, "stream: alternates down/up") and ok
+	var h := hold_schedule("Rest", 60, 0)
+	ok = _check(h.size() == 5 and h[3]["action"] and int(h[4]["t"]) - int(h[3]["t"]) == 60_000_000, "hold: chime, low, low, HIGH start, end chime after 60 s") and ok
 	return ok
 
 
@@ -486,14 +609,14 @@ func _check(cond: bool, what: String) -> bool:
 # --------------------------------------------------------------------------- UI
 
 const SESSIONS := [
-	[KEY_C, "C", "Calibrate gyros", "Both Joy-Cons flat on a table, 3 s. Do this first."],
-	[KEY_1, "1", "Still (60 s)", "Both Joy-Cons flat on the table, hands off."],
-	[KEY_2, "2", "Grip (10 s)", "Hold both upright like sword hilts, pointed at the screen. Stay still."],
-	[KEY_3, "3", "Flicks, LEFT hand (~70 s)", "Flick in the arrow's direction ON the high click. 40 prompts."],
-	[KEY_4, "4", "Flicks, RIGHT hand (~70 s)", "Same, right hand."],
-	[KEY_5, "5", "Down/up stream, LEFT (~16 s)", "Alternate down/up on each high click; 2/s, then 4/s."],
-	[KEY_6, "6", "Down/up stream, RIGHT (~16 s)", "Same, right hand."],
-	[KEY_7, "7", "Free recording (start/stop)", "Anything else you want to capture."],
+	[KEY_C, "C", "Calibrate (3 s)", "Lay both Joy-Cons flat on the table and let go."],
+	[KEY_1, "1", "Rest: lying on the table (60 s)", "Both Joy-Cons flat on the table, untouched. Measures sensor drift."],
+	[KEY_2, "2", "Ready stance: held still (10 s)", "Hold both like sword hilts, upright and centred, pointing at the screen, ready to slash."],
+	[KEY_3, "3", "Single slashes, LEFT hand (~75 s)", "40 slashes, 8 directions. Each: low, low, HIGH = slash. A chime means a new direction."],
+	[KEY_4, "4", "Single slashes, RIGHT hand (~75 s)", "Same, right hand."],
+	[KEY_5, "5", "Down-up streams, LEFT hand (~25 s)", "Slash down, up, down... on every high beep. 2 per second, then 4 per second."],
+	[KEY_6, "6", "Down-up streams, RIGHT hand (~25 s)", "Same, right hand."],
+	[KEY_7, "7", "Free recording (start/stop)", "Record anything else you want me to see."],
 	[KEY_V, "V", "Vibrate each controller", "Buzzes each device in turn, to check the hand labels."],
 ]
 
@@ -573,8 +696,10 @@ func _build_ui() -> void:
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_status)
-	_player_tick = _make_click(900.0)
-	_player_go = _make_click(1800.0)
+	_player_tick = _make_tone([[660.0, 0.05]], 0.5) # low: keeps tempo
+	_player_go = _make_tone([[1320.0, 0.07]], 0.9) # high: do it now
+	_player_cue = _make_tone([[880.0, 0.09], [1109.0, 0.09], [1319.0, 0.12]], 0.45, true) # rising chime: read the screen
+	_player_end = _make_tone([[1319.0, 0.12], [1109.0, 0.12], [880.0, 0.25]], 0.45, true) # falling chime: finished
 
 
 func _press_key(key: int) -> void:
@@ -596,15 +721,26 @@ func _refresh_files() -> void:
 	_files.text = "Saved so far (%d):\n%s" % [names.size(), "\n".join(names) if not names.is_empty() else "(none yet)"]
 
 
-func _make_click(freq: float) -> AudioStreamPlayer:
+## notes = [[freq_hz, seconds], ...] played back to back. soft=true uses a gentler sine+3rd
+## harmonic with a longer tail (chimes); otherwise a short percussive beep.
+func _make_tone(notes: Array, volume: float, soft: bool = false) -> AudioStreamPlayer:
 	var rate := 44100
-	var n := int(rate * 0.04)
 	var data := PackedByteArray()
-	data.resize(n * 2)
-	for i in n:
-		var env := 1.0 - float(i) / float(n)
-		var s := int(clampf(sin(TAU * freq * float(i) / float(rate)) * env * 0.8, -1.0, 1.0) * 32767.0)
-		data.encode_s16(i * 2, s)
+	var total := 0
+	for n: Array in notes:
+		total += int(rate * float(n[1]))
+	data.resize(total * 2)
+	var idx := 0
+	for n: Array in notes:
+		var freq := float(n[0])
+		var count := int(rate * float(n[1]))
+		for i in count:
+			var x := float(i) / float(count)
+			var env := (1.0 - x) * (1.0 - x) if not soft else (minf(x * 20.0, 1.0) * (1.0 - x))
+			var ph := TAU * freq * float(i) / float(rate)
+			var s := sin(ph) if not soft else (sin(ph) * 0.8 + sin(ph * 3.0) * 0.2)
+			data.encode_s16(idx * 2, int(clampf(s * env * volume, -1.0, 1.0) * 32767.0))
+			idx += 1
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = rate

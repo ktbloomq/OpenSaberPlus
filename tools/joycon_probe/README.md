@@ -41,15 +41,24 @@ Do this on the Linux box that drives the TV. Keep the wrist straps on.
 4. **Interactive check.** Run `./run.sh` and work through these:
    - Press **V**. Each Joy-Con buzzes in turn. Check that the `hand=` shown matches the one that buzzed.
    - Spot-check the button map. It's already worked out in `test/fixtures/joycon/README.md`. The dashboard shows Godot's names, such as `10 RIGHT_SHOULDER` and `TRIG_R +1.00`. Press ZR, SL, SR and the stick on each Joy-Con, then tick the rows that match.
-   - Press **C** with both Joy-Cons flat on a table (gyro calibration).
-5. **Record the trace set.** A "session" is one recording. Start one from the button list on the left of the probe window, or with its number key. Each one runs on its own: a 2-second lead-in, four count-in clicks, then the prompts. The probe writes one `.jsonl` file per session when it ends, into **`tools/joycon_probe/recordings/`**. The window shows that path, and the files saved so far, under the buttons; **Open recordings folder** opens it. The folder is gitignored, so nothing is committed until you copy files in step 6.
+   - Press **C** with both Joy-Cons lying flat on the table (gyro calibration, 3 s).
+5. **Record the trace set.** A "session" is one recording. Start one from the button list on the left of the probe window, or with its key. The probe writes one `.jsonl` file per session when it ends, into **`tools/joycon_probe/recordings/`**. The window shows that path and the files saved so far; **Open recordings folder** opens it. The folder is gitignored. Esc stops a session early (the partial file is kept and marked "aborted").
 
-   Grip: hold each Joy-Con upright like a sword hilt, stick on top, buttons facing you. Flick from the wrist; don't swing your whole arm. Keep the audio on, because the timing comes from the clicks.
-   - **1**: still, 60 s (Joy-Cons on the table)
-   - **2**: grip neutral, 10 s
-   - **3**: left-hand flicks (40 prompts, about 70 s). An arrow appears; flick in that direction **on the high click**.
-   - **4**: right-hand flicks
-   - **5** and **6**: left and right ↓↑ streams (2/s, then 4/s)
+   **How the prompts work.** The instructions stay on screen for about 2.5 s. After that, every action is a bar of three beeps at a steady tempo:
+   - **beat 1**: a rising **chime** if the action is new, so read the screen. If it's the same action as last time, it's a plain low beep.
+   - **beat 2**: a low beep
+   - **beat 3**: a **HIGH beep**: do it now
+
+   A falling chime means the session is finished.
+
+   **Ready stance**: hold each Joy-Con like a sword hilt: upright, stick on top, centred in front of you, pointing at the screen. Slash from the wrist and forearm, and come back to the ready stance after each slash.
+
+   | Key | Session | What you do |
+   |---|---|---|
+   | 1 | Rest, 60 s | Joy-Cons flat on the table, hands off. Measures sensor drift. |
+   | 2 | Ready stance, 10 s | Hold the ready stance completely still from the HIGH beep to the end chime. |
+   | 3 / 4 | Single slashes, left / right (40 slashes, ~75 s, 100 BPM) | An arrow shows the direction. Slash on each HIGH beep. |
+   | 5 / 6 | Down-up streams, left / right (~25 s, 120 BPM) | Chime, low, low, then slash on **every** high beep: ↓ ↑ ↓ ↑… First 2 per second, then a new chime and 4 per second. |
 6. **Send it back.**
    - Copy `tools/joycon_probe/recordings/*.jsonl` into `test/fixtures/joycon/` at the repo root.
    - Put `diag.txt`, `report_*.txt` and the button list in `test/fixtures/joycon/README.md`.

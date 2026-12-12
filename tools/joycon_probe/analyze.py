@@ -229,8 +229,10 @@ def analyse(path):
         info = names.get(d, {})
         entry = {"name": info.get("name"), "hand": info.get("hand"), "motion": info.get("motion")}
         entry.update(device_stats(stream))
-        if header.get("session") in ("still", "grip"):
-            entry["still"] = still_stats(stream)
+        if header.get("session") in ("still", "grip", "rest", "ready_stance"):
+            # Only the window after the start beep counts (the count-in is for getting into position).
+            starts = [int(e["t"]) for e in events if e.get("kind") == "hold_start"]
+            entry["still"] = still_stats([s for s in stream if not starts or s["t"] >= starts[0]])
         report["devices"][str(d)] = entry
     pr = analyse_prompts(header, streams, events)
     if pr:
