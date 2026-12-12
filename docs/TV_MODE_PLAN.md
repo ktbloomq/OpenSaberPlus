@@ -39,9 +39,19 @@ These were checked against the actual Godot 4.7.2 sources and binary, not taken 
 1. **The player holds the Joy-Con upright like a hilt.** Left/right slashes are rotations about the *vertical* axis, and up/down are rotations about the horizontal *right* axis. If the blade were the Joy-Con's long axis, a left/right slash would barely move its tip. So **the virtual saber points forward out of the fist (toward the screen)**, the way Beat Saber controllers are held: swipe = `(-ω_world.y, ω_world.x)`.
 2. **Judge in the world frame, never the device frame.** The Joy-Con rolls in the hand over a song (seen in the data: the device's "toward player" axis wandered over ±180° at rest). The gyro measures real rotation, so world-frame ω doesn't care about grip. The tilt reference comes from gravity, so pitch is reliable.
 3. **Yaw drifts**, through saturation, sample loss and no magnetometer. Pure integration was fine for about 90 s, then up/down flipped. The fix is **self-calibrating yaw**: an up/down-ish flick rotates about the world right axis, so after each flick its horizontal axis's mod-180° deviation from X is fed back with gain 0.3. The device-face guard idea failed (point 2), so it's not used.
-4. **Results:** prompted right-hand singles were **39/40** correct (1 wrong direction). Right-hand streams were 25/32, and all 7 misses are at the messy count-in or at 4/s. In the song session (Expert, aligned automatically at 186/257 note times vs ~80 for a random offset), 157/256 swings were hit, 28 had the wrong direction and 71 had no flick. Many of the no-flick ones are notes the player skipped while air-playing; the rest are dense passages where the simple detector merges strokes.
-5. **Timing:** the slash peaks a consistent **~130–170 ms after the beep** (IQR ±25 ms in the song). That's the sum of BT audio delay and human motion time, and it's what Phase 5's latency calibration measures.
-6. **Splitting a merged down/up stream on direction reversal** fixes fast streams (+3/32), but splits wind-ups off single slashes (−6/40) if done naively. Tuning it is Phase 4 work; the harness measures both.
+4. **Results, second recording set (wired headset, left link healthy at 66–73 Hz):**
+
+   | Fixture | Hit |
+   |---|---|
+   | Singles L / R | 39/40, 39/40 |
+   | Streams L / R (incl. 4/s) | 30/32, 27/32 |
+   | Song, Expert, R / L (new session) | **210/256 (82 %) / 221/273 (81 %)** |
+   | Song, R (first session, BT audio) | 214/256 (84 %) |
+
+   Most song misses are notes with no slash at all (the player skipped them while air-playing). The v1 target of ≥ 80 % is met by the Python reference.
+5. **Timing:** with Bluetooth earbuds, slashes peaked ~130–170 ms after the beep. With a wired headset it's ~−25 to +50 ms (Godot reports 40–55 ms output latency). In songs, 90 % of slashes land within ~±140 ms of the note. So the latency offset has to be a **global, per-audio-output setting** (§2.4), and the window must forgive early and late slashes.
+6. **Fast streams** never let |ω| drop below OFF between strokes. The fix is to split the active flick at a |ω| valley (< 70 % of its peak) when the swipe reverses. That's +4 to +55 hits on streams and songs, and singles are unchanged.
+7. **Yaw can lock in upside down.** The per-flick yaw correction works mod 180°, and after a large disturbance it can settle 180° off, which mirrors up↔down; left/right are unaffected. In the second song session it happened within ~10 s. The quiet-lean and device-face references both proved unreliable. The fix is chart-assisted: after 3 consecutive flicks that only match vertically mirrored, flip (2–4 times per song). That raised the second session from 27 % to 82 %.
 
 ## 2. Core design
 
@@ -85,16 +95,18 @@ Reference implementation: `tools/flick_lab/flick_lab.py`. The GDScript port must
 - **State machine:** `IDLE` → `ACTIVE` when |ω| > 6 rad/s. → emit `Flick{hand, dir, strength, t_peak}` when |ω| < 3 rad/s. → 60 ms refractory. Direction is the |ω|-weighted swipe over samples at or above 50 % of the peak, which is robust to sample loss and saturation.
 - **Yaw self-calibration** after each flick (§1b.3).
 - **Return strokes aren't suppressed.** Recoils are handled by the judge's window (§2.4).
-- Phase 4 adds stream splitting on direction reversal (§1b.6), measured against both singles and streams.
+- **Valley split** for fast streams (§1b.6).
+- The game needs one hook beyond the Python reference: when the judge flips the vertical sign (§2.4), the detector rotates its attitude 180° about vertical, so its yaw correction continues from the right half-plane.
 
 ### 2.4 Flick judge (TV mode only)
-- Song time = `song_player.get_playback_position() + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency() - Settings.tv_input_offset`. The last term is the user's calibration offset for TV, HDMI and Bluetooth latency (Phase 5).
+- **Global latency setting** `Settings.audio_latency_ms`. It's used by **every** mode (VR, TV, sim) to shift both judging and note visuals against the audio. Values are **remembered per audio output device** (`AudioServer.output_device`), because Bluetooth earbuds (~240 ms) and a wired headset (~40 ms) differ a lot. It's set in Settings, or measured by a calibration screen: flick or press along to a metronome for 8 bars, take the median offset, confirm. Results screens show the session's median offset and offer to apply it.
+- Song time for judging = `song_player.get_playback_position() + AudioServer.get_time_since_last_mix() - audio_latency`.
 - Each live `Cuttable` knows its hit time, derived from its z position and the track speed (`BEAT_DISTANCE * bpm / 60` m/s).
-- For each flick: find the earliest **unjudged note of that hand's colour** with |dt| ≤ `window`. Respect `Map.one_saber` and `Settings.handedness` the same way the VR path does.
-  - Direction matches (dot > 0.7, the same threshold as `BeepCube.cut`), or the note is a dot or the map has arrows off: **cut it**, along with any other same-colour notes in that beat with a compatible direction (stacks and sliders).
-  - Direction doesn't match: **don't penalise yet.** Keep the note live until its window closes. A later matching flick can still cut it, and if none comes it becomes a normal miss. This is what makes recoils harmless.
+- **Timing window: early or late slashes still count.** A flick cuts the nearest unjudged note of its hand's colour whose time is within **±300 ms** (configurable) and whose direction matches (dot > 0.7, the same threshold as `BeepCube.cut`; dots and arrows-off maps match any direction). Respect `Map.one_saber` and `Settings.handedness` the same way the VR path does. Being off-beat lowers the score, it doesn't turn the slash into a miss (next bullet).
+  - Direction doesn't match: **don't penalise yet.** Keep the note live until its window closes. A later matching flick can still cut it, and if none comes it becomes a normal miss. This is what makes recoils and wind-ups harmless.
   - A flick with no note in its window does nothing (air swings aren't penalised).
-- Scoring reuses the VR formula, using time instead of distance. `beat_accuracy` uses the existing `clamp((1-|z|)/0.5)` with `z = dt * speed`. `cut_angle_accuracy` comes from the dot product. Distance accuracy is fixed at 1.0, and the travel bonus is replaced by a strength term. This goes through `Scoreboard.note_cut(..., swing_scoring=false)`, which needs an override parameter because the function currently reads the global setting.
+  - **Vertical-sign recovery** (§1b.7): 3 consecutive flicks that match only when mirrored vertically → flip the sign for that hand and tell its detector.
+- Scoring reuses the VR formula, using time instead of distance. **Timing accuracy** is 1.0 within ±50 ms and falls linearly to a floor of 0.2 at the window's edge, replacing `beat_accuracy`'s z-based term for TV mode. `cut_angle_accuracy` comes from the dot product. Distance accuracy is fixed at 1.0, and the travel bonus is replaced by a strength term. This goes through `Scoreboard.note_cut(..., swing_scoring=false)`, which needs an override parameter because the function currently reads the global setting.
 - Cut visuals: `_start_cut_pieces(Plane)` with the plane built from the flick direction through the cube centre. Rumble on the matching Joy-Con.
 - **Multi-note swings** (stacks, sliders, curved swings): same-colour notes on the same beat, or up to 1/4 beat apart with compatible directions, form one swing. **Only the centremost note is judged** (closest to the grid centre for a stack, the temporal middle for a slider). The others are cut along with it, scored the same. The Expert map of the user's test song has 13 such right-hand swings. *Stretch (Phase 6):* judge each note of the swing separately (a long or curved swing must pass through all of them).
 - Chains: cutting the head cuts its links. Arcs: unchanged (visual only).
@@ -171,7 +183,7 @@ Agent tests:
 H: on the TV, open controller setup, check that the Joy-Cons are pre-assigned and the keyboard is listed, swap hands and back, then point and click through the main menu, settings and song select with Joy-Cons only, then pause and resume. If you have a non-Nintendo gyro pad, assign it too.
 
 ### Phase 4: Flick detector and judge (the gameplay)
-- `FlickDetector`, `FlickJudge`, `Cuttable.judge_flick()`, the `Scoreboard.note_cut` override, cut visuals, chains, misses, forced No Bombs and No Walls, and the TV highscore bit (after the Constants fix).
+- `FlickDetector` (port of `tools/flick_lab`), `FlickJudge` (±300 ms window, sign recovery), the global `Settings.audio_latency_ms` (per output device, applied in all modes), `Cuttable.judge_flick()`, the `Scoreboard.note_cut` override, cut visuals, chains, misses, forced No Bombs and No Walls, and the TV highscore bit (after the Constants fix).
 
 Agent tests:
 - T1: detector state machine on synthetic signals; judge rules (window, wrong direction then right direction, recoil, stacks, one-saber, handedness).
@@ -181,7 +193,7 @@ H: play Timelapse Easy and one downloaded Normal or Hard map on the TV. Report w
 
 ### Phase 5: TV presentation and latency
 - `TVCamera` (third-person framing, like SpectatorWindow) and a CanvasLayer HUD.
-- Latency calibration screen: flick on a metronome, store the mean offset in `Settings.tv_input_offset`, and tell the user to enable the TV's Game Mode.
+- Latency calibration screen for `Settings.audio_latency_ms` (§2.4): flick or press to a metronome and store the median offset for the current audio output. Results screens offer the session's measured offset. Tell the user to enable the TV's Game Mode.
 - Sensitivity and threshold settings, left-handed swap, battery and low-signal warnings if SDL exposes them.
 
 Agent tests: T3 with a non-zero offset (the bot is delayed by the offset and must still get 0 misses), headless Linux export (`--export-release "Linux/X11"`), and optional T4 screenshots.

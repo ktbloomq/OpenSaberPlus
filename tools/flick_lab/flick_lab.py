@@ -23,8 +23,11 @@ Algorithm (findings from the 12 Dec 2026 recordings; see docs/TV_MODE_PLAN.md §
   3. Yaw drift (from saturation at about 2000 deg/s and sample loss) is corrected per flick: the
      horizontal rotation axis of up/down-ish flicks should line up with world X. Its mod-180
      deviation is fed back with gain ~0.3.
-  4. Flick = |w| rises above ON (6 rad/s) and falls below OFF (3 rad/s). Direction = |w|-weighted
+  4. Flick = |w| rises above ON (6 rad/s) and falls below OFF (3 rad/s), or is split at a |w|
+     valley (< 70 % of the peak) when the swipe reverses (fast down/up streams). Direction = |w|-weighted
      mean swipe over the samples at or above 50 % of the peak. Time = the peak sample.
+  5. Judge (see judge()): +/-300 ms window, nearest matching target, no penalty for wrong or extra
+     flicks, chart-assisted recovery when yaw locks in upside down.
 """
 from __future__ import annotations
 
@@ -140,13 +143,14 @@ def gap_stats(stream):
 
 class FlickDetector:
     def __init__(self, a_still, on=6.0, off=3.0, refractory_us=60_000, tilt_gain=0.2, yaw_gain=0.3,
-                 min_horizontal=0.6):
+                 min_horizontal=0.6, valley_frac=0.7):
         q1 = qbetween(unit(mul(a_still, -1)), [0, 1, 0])  # accel is the gravity vector (points down)
         f = qrot(q1, [0, 0, 1])
         yaw = math.atan2(f[0], f[2]) if math.hypot(f[0], f[2]) > 1e-3 else 0.0
         self.q = qnorm(qmul(qaxis([0, 1, 0], -yaw), q1))
         self.on, self.off, self.refr = on, off, refractory_us
         self.tilt_gain, self.yaw_gain, self.min_h = tilt_gain, yaw_gain, min_horizontal
+        self.valley_frac = valley_frac
         self.t = None
         self.cur = None
         self.last_end = -10 ** 15
@@ -178,6 +182,33 @@ class FlickDetector:
                 self._emit()
                 self.last_end = t
                 self.cur = None
+            elif self.valley_frac > 0:
+                self._split_on_valley()
+
+    def _split_on_valley(self):
+        """Fast down/up streams never let |w| fall below OFF between strokes. Split the active flick
+        at the |w| valley after its peak when the speed is rising again and the new part swipes the
+        opposite way."""
+        cur = self.cur or []
+        if len(cur) < 4 or cur[-1][1] <= self.on:
+            return
+        pk = max(range(len(cur)), key=lambda i: cur[i][1])
+        tail = cur[pk:]
+        v = min(range(len(tail)), key=lambda i: tail[i][1])
+        if v == 0 or v == len(tail) - 1:
+            return
+        valley = tail[v][1]
+        if valley >= self.valley_frac * cur[pk][1] or cur[-1][1] <= valley / self.valley_frac:
+            return
+        seg, rest = cur[:pk + v + 1], cur[pk + v + 1:]
+        sx = sum(x[2][0] * x[1] for x in seg)
+        sy = sum(x[2][1] * x[1] for x in seg)
+        rx = sum(x[2][0] * x[1] for x in rest)
+        ry = sum(x[2][1] * x[1] for x in rest)
+        if sx * rx + sy * ry < 0:
+            self.cur = seg
+            self._emit()
+            self.cur = rest
 
     def _emit(self):
         cur = self.cur or []
@@ -216,26 +247,52 @@ def angle_error(vec, cut_dir):
     return (a - math.degrees(math.atan2(w[1], w[0])) + 180) % 360 - 180
 
 
-def judge(flicks, targets, window=(-0.15, 0.35), tol_deg=45.0):
-    """Judge semantics from the plan (§2.4): a target is hit if ANY unused flick inside its window
-    matches the direction. Wrong-direction flicks aren't penalised on their own."""
-    used, hits, wrong, miss, lags = set(), 0, 0, 0, []
-    ts = [f["t"] for f in flicks]
-    for t_us, cut in targets:
-        lo = bisect.bisect_left(ts, t_us + window[0] * 1e6)
-        cands = [i for i in range(lo, len(flicks)) if flicks[i]["t"] <= t_us + window[1] * 1e6 and i not in used]
+def judge(flicks, targets, early_s=0.30, late_s=0.30, tol_deg=45.0, flip_after=3):
+    """Flick judge (plan §2.4), processed flick by flick in time order:
+    - candidates = unjudged targets whose time is within [flick - late, flick + early]; slashing early
+      or late still registers (scoring falls off with |dt|, not modelled here);
+    - the flick cuts the candidate nearest in time whose direction matches within tol_deg;
+      wrong-direction flicks and flicks with no candidate do nothing (no penalty);
+    - vertical-sign recovery: the detector's yaw self-calibration is mod 180 deg, so it can lock in
+      upside down (up<->down mirrored; left/right unaffected). After flip_after consecutive flicks
+      that only match a target when mirrored vertically, the judge flips the sign (and the game
+      should rotate the attitude 180 deg about vertical)."""
+    tt = [t for t, _ in targets]
+    judged = [None] * len(targets)
+    sign, mirrored, flips, lags = 1, 0, 0, []
+
+    def matches(vec, i):
+        return abs(angle_error(vec, targets[i][1])) <= tol_deg
+
+    for f in flicks:
+        lo = bisect.bisect_left(tt, f["t"] - late_s * 1e6)
+        hi = bisect.bisect_right(tt, f["t"] + early_s * 1e6)
+        cands = [i for i in range(lo, hi) if judged[i] is None]
         if not cands:
-            miss += 1
             continue
-        good = next((i for i in cands if abs(angle_error(flicks[i]["dir"], cut)) <= tol_deg), None)
-        if good is None:
-            wrong += 1
-        else:
-            hits += 1
-            used.add(good)
-            lags.append((flicks[good]["t"] - t_us) / 1000)
-    return {"targets": len(targets), "hit": hits, "wrong_dir": wrong, "no_flick": miss,
-            "lag_ms_median": round(st.median(lags)) if lags else None}
+        d = (f["dir"][0], f["dir"][1] * sign)
+        ok = [i for i in cands if matches(d, i)]
+        if ok:
+            i = min(ok, key=lambda i: abs(tt[i] - f["t"]))
+            judged[i] = (f["t"] - tt[i]) / 1000
+            lags.append(judged[i])
+            if targets[i][1] not in (2, 3, 8):
+                mirrored = 0
+            continue
+        dm = (f["dir"][0], -f["dir"][1] * sign)
+        okm = [i for i in cands if targets[i][1] not in (2, 3, 8) and matches(dm, i)]
+        if okm:
+            mirrored += 1
+            if mirrored >= flip_after:
+                sign, mirrored, flips = -sign, 0, flips + 1
+                i = min(okm, key=lambda i: abs(tt[i] - f["t"]))
+                judged[i] = (f["t"] - tt[i]) / 1000
+                lags.append(judged[i])
+    hit = sum(j is not None for j in judged)
+    abs_l = sorted(abs(x) for x in lags)
+    return {"targets": len(targets), "hit": hit, "miss": len(targets) - hit, "sign_flips": flips,
+            "lag_ms_median": round(st.median(lags)) if lags else None,
+            "abs_lag_ms_p90": round(abs_l[int(0.9 * (len(abs_l) - 1))]) if abs_l else None}
 
 
 # ----------------------------------------------------------------------------- song maps
@@ -329,56 +386,63 @@ def eval_song(path, map_dir, hand="R", difficulty=None, **kw):
     assert best is not None
     _, dfile, off, reps, bpm, groups = best
     targets = [(int((n["_time"] * 60 / bpm + off) * 1e6), int(n["_cutDirection"])) for n in reps]
-    r = judge(flicks, targets, window=(-0.15, 0.15))
+    r = judge(flicks, targets)
     r.update({"file": os.path.basename(path), "hand": hand, "difficulty": dfile, "offset_s": round(off, 2),
               "flicks": len(flicks), "multi_note_swings": sum(len(g) > 1 for g in groups)})
     r.update(gap_stats(samples[dev]))
     return r
 
 
-# Regression floors for the right Joy-Con traces (12 Dec 2026 fixtures). Left-hand traces are
-# reported but not gated: their radio link dropped most samples (see the plan, §1b).
+# Regression floors (hit rate), set just under what the current detector gets on the
+# 12 Dec 2026 fixtures. Files whose name contains "btaudio" were recorded with Bluetooth earbuds
+# on; the left Joy-Con's link collapsed, so they're reported but not gated.
 BASELINES = {
-    "flicks_R": 0.95,  # >= 38/40 prompted single slashes
-    "stream_R": 0.75,  # >= 24/32 (the probe's old count-in made the first beats messy)
-    "song_R": 0.60,    # hit rate over all right-hand swings in the local song session
+    "flicks": 0.95,   # singles: 38-39/40 per hand
+    "stream": 0.80,   # down/up streams incl. 4/s: 27-30/32
+    "song": 0.78,     # local song sessions, per hand: 81-84 %
 }
-
-
 def main(argv=None):
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--fixtures", default=os.path.join(root, "test", "fixtures", "joycon"))
     ap.add_argument("--local", default=os.path.join(root, "test", "fixtures", "local"),
-                    help="uncommitted song session + map (skipped if absent)")
+                    help="uncommitted song sessions + map (skipped if absent)")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     results, failed = [], []
+
+    def gate(r, kind, name):
+        if "btaudio" in name:
+            r["gate"] = "not gated (bluetooth audio)"
+            return
+        rate = r["hit"] / max(1, r["targets"])
+        r["gate"] = "pass" if rate >= BASELINES[kind] else "FAIL"
+        if r["gate"] == "FAIL":
+            failed.append(f"{name}:{r.get('hand')}")
+
     for path in sorted(glob.glob(os.path.join(a.fixtures, "*.jsonl"))):
         name = os.path.basename(path)
-        if "flicks_" not in name and "stream_" not in name:
+        kind = "flicks" if "flicks_" in name else "stream" if "stream_" in name else None
+        if kind is None:
             continue
         r = eval_prompted(path)
         if r is None:
             continue
-        key = ("flicks_" if "flicks_" in name else "stream_") + r["hand"]
-        floor = BASELINES.get(key)
-        rate = r["hit"] / r["targets"]
-        r["gate"] = None if floor is None else ("pass" if rate >= floor else "FAIL")
-        if r["gate"] == "FAIL":
-            failed.append(name)
+        gate(r, kind, name)
         results.append(r)
     song_traces = sorted(glob.glob(os.path.join(a.local, "*free*.jsonl")))
     map_dirs = [d for d in glob.glob(os.path.join(a.local, "*")) if os.path.isfile(os.path.join(d, "info.dat"))]
     if song_traces and map_dirs:
-        r = eval_song(song_traces[0], map_dirs[0], "R")
-        rate = r["hit"] / r["targets"]
-        r["gate"] = "pass" if rate >= BASELINES["song_R"] else "FAIL"
-        if r["gate"] == "FAIL":
-            failed.append(r["file"])
-        results.append(r)
+        for trace in song_traces:
+            for hand in ("R", "L"):
+                header = load_trace(trace)[0]
+                if device_for_hand(header, hand) is None:
+                    continue
+                r = eval_song(trace, map_dirs[0], hand)
+                gate(r, "song", r["file"])
+                results.append(r)
     else:
-        results.append({"file": "(local song session)", "gate": "skipped: put the recording and the map folder in " + a.local})
+        results.append({"file": "(local song sessions)", "gate": "skipped: put recordings and the map folder in " + a.local})
     if a.json:
         print(json.dumps(results, indent=1))
     else:
