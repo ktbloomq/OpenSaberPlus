@@ -42,14 +42,16 @@ Do this on the Linux box that drives the TV. Keep the wrist straps on.
    - Press **V**. Each Joy-Con buzzes in turn. Check that the `hand=` shown matches the one that buzzed.
    - Spot-check the button map. It's already worked out in `test/fixtures/joycon/README.md`. The dashboard shows Godot's names, such as `10 RIGHT_SHOULDER` and `TRIG_R +1.00`. Press ZR, SL, SR and the stick on each Joy-Con, then tick the rows that match.
    - Press **C** with both Joy-Cons flat on a table (gyro calibration).
-5. **Record the trace set.** Grip: hold each Joy-Con upright like a sword hilt, stick on top, buttons facing you. Flick from the wrist; don't swing your whole arm.
+5. **Record the trace set.** A "session" is one recording. Start one from the button list on the left of the probe window, or with its number key. Each one runs on its own: a 2-second lead-in, four count-in clicks, then the prompts. The probe writes one `.jsonl` file per session when it ends, into **`tools/joycon_probe/recordings/`**. The window shows that path, and the files saved so far, under the buttons; **Open recordings folder** opens it. The folder is gitignored, so nothing is committed until you copy files in step 6.
+
+   Grip: hold each Joy-Con upright like a sword hilt, stick on top, buttons facing you. Flick from the wrist; don't swing your whole arm. Keep the audio on, because the timing comes from the clicks.
    - **1**: still, 60 s (Joy-Cons on the table)
    - **2**: grip neutral, 10 s
-   - **3**: left-hand flicks (40 prompts, about 70 s). Flick in the arrow's direction **on the high click**.
+   - **3**: left-hand flicks (40 prompts, about 70 s). An arrow appears; flick in that direction **on the high click**.
    - **4**: right-hand flicks
    - **5** and **6**: left and right ↓↑ streams (2/s, then 4/s)
 6. **Send it back.**
-   - Copy `recordings/*.jsonl` into `test/fixtures/joycon/` at the repo root.
+   - Copy `tools/joycon_probe/recordings/*.jsonl` into `test/fixtures/joycon/` at the repo root.
    - Put `diag.txt`, `report_*.txt` and the button list in `test/fixtures/joycon/README.md`.
    - Commit everything to the `tv/p0-probe` branch.
    - Optionally run `python3 analyze.py test/fixtures/joycon/*.jsonl` and paste the output.

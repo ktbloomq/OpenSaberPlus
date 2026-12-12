@@ -49,7 +49,17 @@ BotSaberInput   (scripted)        ┘    rumble)                                
 - `SaberInput` is the abstraction introduced in CLAUDE.md §5.2. It covers pose, buttons, `movement_aabb`, rumble, and `pause_just_pressed()`.
 - **The Joy-Con pose is orientation-only, pivoting around a fixed virtual wrist** (default world positions (±0.3, 1.1, 0.9) when the player stands at z≈1). The visible saber therefore moves the way you'd expect. The **existing `UIRaycast` laser works in menus unchanged**: point the Joy-Con, press ZR/ZL to click. This avoids building a separate menu-cursor system.
 - In TV mode the sabers' `SwingableRayCast` is **disabled**, and notes are judged only by `FlickJudge`. The physics cut path stays exactly as it is for VR.
-- `Settings.input_mode` takes `auto | xr | joycon | sim`. In `auto`: if `vr.inVR`, use XR; otherwise, if 2 Joy-Cons with motion sensors are connected, use joycon; otherwise use sim.
+- `Settings.input_mode` takes `auto | xr | motion | sim`. In `auto`: if `vr.inVR`, use XR; otherwise, if a saved controller assignment (§2.1a) is connected, use motion; otherwise open the controller setup screen.
+
+### 2.1a Controller setup screen (any gyro controller, user-chosen)
+The game isn't tied to Nintendo hardware. The goal is to support third-party Joy-Cons, DualSense/DS4, Switch Pro, Wiimotes with MotionPlus (SDL 3.2.28 bundles a HIDAPI Wii driver with MotionPlus support; untested), and anything else SDL exposes with motion sensors.
+- **List every connected joypad, including non-motion devices like the keyboard's "System Control" node.** Show each one's name, vendor:product, a motion yes/no badge, the sample rate, and a live gyro meter. Devices without motion sensors are shown greyed out and can't be chosen as a saber. (They could later serve as a menu/pause-only device.)
+- **Defaults:** Nintendo Joy-Cons (vendor 057E, name containing `(L)`/`(R)`) are pre-assigned left/right and sorted to the top. Everything else is chosen manually.
+- **Assignment:** "Left saber" and "Right saber" slots. Fill a slot by pressing any button on the device ("press a button on your LEFT controller"), or by picking from the list. One device can drive both slots for one-saber maps.
+- **Per-device profile:** grip orientation (a "hold it like a sword and press a button" capture), axis sign and swap overrides, flick sensitivity, and button roles (*select*, *pause*, *recenter*) captured with "press the button you want for…". The Joy-Con defaults come from `test/fixtures/joycon/README.md`, and a built-in default profile exists for any SDL-standard gamepad.
+- **Persistence:** profiles are keyed by **GUID**, plus serial number when SDL provides one (Joy-Cons do), so two identical controllers stay distinguishable. They're stored in `user://controllers.cfg`. Reconnecting restores the assignment without visiting the screen.
+- **Navigation:** the screen has to work with **no assignment yet**. Any joypad's D-pad/stick + south/east buttons, or the keyboard, use standard `ui_*` focus navigation (this needs the `ui_*` joypad bindings restored in Phase 2). It isn't laser-pointer driven.
+- The SDL launcher settings stay in `run-tv.sh` (they only affect Joy-Con merging and don't hurt other controllers).
 
 ### 2.2 Attitude filter (per Joy-Con)
 - Integrate `Input.get_joy_gyroscope(dev)` (rad/s) into a quaternion every `_physics_process`, using the real dt between distinct samples.
@@ -136,16 +146,18 @@ Exit: CI green, VR OK.
 Agent tests: T1 for SaberInput edge logic, T3 boot with the sim provider, and a grep check that no gameplay file references `BeepSaberController` any more.
 H: VR regression (menus, a full song, pause/resume, left-handed mode).
 
-### Phase 3: Joy-Con provider, pose and menus
-- `JoyConSaberInput`: device assignment by name ("Joy-Con (L)" / "(R)") with hot-plug and reconnect; AttitudeFilter; pivot pose; grip and gyro calibration flow; recenter; button map from Phase 0; rumble through `Input.start_joy_vibration`.
+### Phase 3: Motion-controller provider, setup screen, pose and menus
+- `MotionSaberInput` (generic over any SDL motion joypad): AttitudeFilter, pivot pose, grip and gyro calibration flow, recenter, rumble through `Input.start_joy_vibration`. Button roles come from the device profile.
+- `ControllerRegistry` (autoload): enumerates joypads, builds the Nintendo default assignment, handles hot-plug and reconnect, and loads/saves `user://controllers.cfg` keyed by GUID+serial.
+- Controller setup screen (§2.1a), reachable from the main menu and settings, and opened automatically when nothing is assigned.
 - `ReplaySaberInput` and `BotSaberInput`.
 - `Settings.input_mode` plus a settings-panel entry.
 - Launcher `run-tv.sh`. A Linux export preset that ships it next to the binary.
 
 Agent tests:
-- T1: filter maths, device assignment, recenter.
+- T1: filter maths, recenter; registry defaults with fake device lists (2 Joy-Cons + keyboard → Joy-Cons auto-assigned, keyboard listed but not assignable; third-party pad → listed and manually assignable; profile save/load round-trip; same GUID with different serials).
 - T2: still-trace drift below X°/min after gravity correction; grip-neutral trace points forward to within Y°. Set the thresholds from the Phase 0 data.
-H: on the TV, point and click through the main menu, settings, and song select with Joy-Cons only, then pause and resume.
+H: on the TV, open controller setup, check that the Joy-Cons are pre-assigned and the keyboard is listed, swap hands and back, then point and click through the main menu, settings and song select with Joy-Cons only, then pause and resume. If you have a non-Nintendo gyro pad, assign it too.
 
 ### Phase 4: Flick detector and judge (the gameplay)
 - `FlickDetector`, `FlickJudge`, `Cuttable.judge_flick()`, the `Scoreboard.note_cut` override, cut visuals, chains, misses, forced No Bombs and No Walls, and the TV highscore bit (after the Constants fix).

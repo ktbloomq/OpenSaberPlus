@@ -272,6 +272,7 @@ func _finish_session(result: String) -> void:
 		trace.close({"result": result, "observed_rate_hz": obs, "session": session_name})
 		status_msg = "Saved %s (%s)" % [trace.path, result]
 		print(status_msg)
+		_refresh_files()
 	mode = Mode.IDLE
 	prompts.clear()
 	ticks.clear()
@@ -484,19 +485,78 @@ func _check(cond: bool, what: String) -> bool:
 
 # --------------------------------------------------------------------------- UI
 
+const SESSIONS := [
+	[KEY_C, "C", "Calibrate gyros", "Both Joy-Cons flat on a table, 3 s. Do this first."],
+	[KEY_1, "1", "Still (60 s)", "Both Joy-Cons flat on the table, hands off."],
+	[KEY_2, "2", "Grip (10 s)", "Hold both upright like sword hilts, pointed at the screen. Stay still."],
+	[KEY_3, "3", "Flicks, LEFT hand (~70 s)", "Flick in the arrow's direction ON the high click. 40 prompts."],
+	[KEY_4, "4", "Flicks, RIGHT hand (~70 s)", "Same, right hand."],
+	[KEY_5, "5", "Down/up stream, LEFT (~16 s)", "Alternate down/up on each high click; 2/s, then 4/s."],
+	[KEY_6, "6", "Down/up stream, RIGHT (~16 s)", "Same, right hand."],
+	[KEY_7, "7", "Free recording (start/stop)", "Anything else you want to capture."],
+	[KEY_V, "V", "Vibrate each controller", "Buzzes each device in turn, to check the hand labels."],
+]
+
+var _files: Label
+var _buttons: Array[Button] = []
+
+
 func _build_ui() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_flash = ColorRect.new()
 	_flash.color = Color(0.1, 0.1, 0.12)
 	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(_flash)
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 16)
+	add_child(margin)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 24)
+	margin.add_child(cols)
+
+	# Left column: the recording sessions, as buttons (the number keys do the same).
+	var menu := VBoxContainer.new()
+	menu.custom_minimum_size = Vector2(430, 0)
+	cols.add_child(menu)
+	var title := Label.new()
+	title.text = "Joy-Con probe %s\nRecording sessions (click or press the key):" % PROBE_VERSION
+	menu.add_child(title)
+	for s: Array in SESSIONS:
+		var b := Button.new()
+		b.text = "[%s]  %s" % [s[1], s[2]]
+		b.tooltip_text = s[3]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.focus_mode = Control.FOCUS_NONE # keep keys going to the session shortcuts
+		var key: int = s[0]
+		b.pressed.connect(func() -> void: _press_key(key))
+		menu.add_child(b)
+		_buttons.append(b)
+	var esc := Label.new()
+	esc.text = "Esc: abort the current session / quit"
+	menu.add_child(esc)
+	var where := Label.new()
+	where.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	where.text = "Recordings are saved as .jsonl files in:\n" + out_dir
+	menu.add_child(where)
+	var open_btn := Button.new()
+	open_btn.text = "Open recordings folder"
+	open_btn.focus_mode = Control.FOCUS_NONE
+	open_btn.pressed.connect(func() -> void:
+		DirAccess.make_dir_recursive_absolute(out_dir)
+		OS.shell_open(out_dir))
+	menu.add_child(open_btn)
+	_files = Label.new()
+	_files.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	menu.add_child(_files)
+	_refresh_files()
+
+	# Right column: live devices, prompt, status.
 	var box := VBoxContainer.new()
-	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 12)
-	add_child(box)
-	var help := Label.new()
-	help.text = "Joy-Con probe %s | C calibrate | 1 still 60s | 2 grip 10s | 3/4 flicks L/R | 5/6 streams L/R | 7 free rec | V vibrate | Esc abort/quit" % PROBE_VERSION
-	box.add_child(help)
+	cols.add_child(box)
 	_info = RichTextLabel.new()
 	_info.custom_minimum_size = Vector2(0, 360)
 	_info.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -511,9 +571,29 @@ func _build_ui() -> void:
 	_prompt.custom_minimum_size = Vector2(0, 200)
 	box.add_child(_prompt)
 	_status = Label.new()
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_status)
 	_player_tick = _make_click(900.0)
 	_player_go = _make_click(1800.0)
+
+
+func _press_key(key: int) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = key as Key
+	ev.pressed = true
+	_unhandled_key_input(ev)
+
+
+func _refresh_files() -> void:
+	if _files == null:
+		return
+	var names: PackedStringArray = []
+	if DirAccess.dir_exists_absolute(out_dir):
+		for f in DirAccess.get_files_at(out_dir):
+			if f.ends_with(".jsonl"):
+				names.append(f)
+	names.sort()
+	_files.text = "Saved so far (%d):\n%s" % [names.size(), "\n".join(names) if not names.is_empty() else "(none yet)"]
 
 
 func _make_click(freq: float) -> AudioStreamPlayer:
@@ -564,5 +644,7 @@ func _update_ui(now: int) -> void:
 		lines.append("    accel m/s²  %+6.2f %+6.2f %+6.2f   gravity %+6.2f %+6.2f %+6.2f" % [a.x, a.y, a.z, gr.x, gr.y, gr.z])
 		lines.append("    buttons [%s]   axes %s" % [", ".join(pressed), " ".join(ax)])
 	_info.text = "\n".join(lines)
+	for b in _buttons:
+		b.disabled = mode != Mode.IDLE and not (mode == Mode.FREE and b.text.begins_with("[7]"))
 	if mode == Mode.IDLE or mode == Mode.FREE:
 		_status.text = status_msg
