@@ -9,7 +9,7 @@
 ##   --auto=KEY          press KEY at startup (test hook, e.g. --auto=4 starts the right-hand flick session)
 extends Control
 
-const PROBE_VERSION := "0.1.0"
+const PROBE_VERSION := "0.2.0"
 const FLICK_REPS := 5
 ## Every action is one 3-beat bar: beat 1 = "read" cue (if the action changed) or low tick,
 ## beat 2 = low tick, beat 3 = HIGH beep = do it. The next bar's beat 1 is your recovery beat.
@@ -307,10 +307,20 @@ static func hand_word(hand: String) -> String:
 
 ## One 3-beat bar per slash. Beat 1 is the read cue whenever the direction differs from the
 ## previous slash (always for the first), otherwise a plain low tick.
+## Count-in: N low ticks at the coming tempo, numbered down on screen ("3 2 1"), so the pulse is
+## in your body before the first action. Returns the time of the beat after the count-in.
+static func count_in(out: Array[Dictionary], t: int, step: int, n: int, label: String) -> int:
+	for i in n:
+		out.append(_beat(t + i * step, "tick", "%s\n%d" % [label, n - i]))
+	return t + n * step
+
+
+## Count-in bar, then one 3-beat bar per slash. Beat 1 is the read cue whenever the direction differs
+## from the previous slash (always for the first), otherwise a plain low tick.
 static func flick_schedule(hand: String, dirs: Array[int], t0: int, bpm: float = FLICK_BPM) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var b := beat_usec(bpm)
-	var t := t0
+	var t := count_in(out, t0, b, 3, "Tempo %d BPM, %s hand. Ready stance." % [roundi(bpm), hand_word(hand)])
 	var prev := -1
 	for i in dirs.size():
 		var d := dirs[i]
@@ -325,21 +335,19 @@ static func flick_schedule(hand: String, dirs: Array[int], t0: int, bpm: float =
 	return out
 
 
-## Stream = one action ("alternate down/up"), so one count-in: cue, tick, tick, then a high beep on
-## every slash. Part 1 on quarter notes (2/s), part 2 on eighth notes (4/s) at the same tempo, with
-## a fresh cue bar because the action changed.
+## Stream = one action ("alternate down/up"). Each part: a read chime, then a count-in of 4 low ticks
+## AT THE PART'S OWN RATE (so you hear the new speed before you play it), then a high beep on every
+## slash. Part 1 quarter notes (2/s), part 2 eighth notes (4/s) at the same tempo.
 static func stream_schedule(hand: String, t0: int, bpm: float = STREAM_BPM, count: int = STREAM_LEN) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var q := beat_usec(bpm)
 	var t := t0
 	for part in 2:
 		var step := q if part == 0 else q / 2
-		var speed := "quarter notes, 2 per second" if part == 0 else "eighth notes, 4 per second"
-		var head := "%s hand: alternate ↓ ↑ on every high beep\n(%s)" % [hand_word(hand), speed]
+		var speed := "2 per second" if part == 0 else "NEW SPEED: 4 per second"
+		var head := "%s hand: alternate ↓ ↑ on every high beep\n%s" % [hand_word(hand), speed]
 		out.append(_beat(t, "cue", head))
-		out.append(_beat(t + q, "tick", head))
-		out.append(_beat(t + 2 * q, "tick", head))
-		t += 3 * q
+		t = count_in(out, t + q, step, 4, head)
 		for i in count:
 			var d := 1 if i % 2 == 0 else 0 # start with down
 			out.append(_beat(t, "go", "%s   %s" % [hand_word(hand), TraceIO.DIR_ARROWS[d]], true, hand, d))
@@ -570,28 +578,30 @@ func _check_schedules() -> bool:
 	var actions := f.filter(func(x: Dictionary) -> bool: return x["action"])
 	ok = _check(actions.size() == dirs.size(), "flicks: one action per direction") and ok
 	var even := true
-	var three := true
-	var cues_ok := true
 	for i in range(1, f.size()):
 		even = even and int(f[i]["t"]) - int(f[i - 1]["t"]) == b
+	ok = _check(even, "flicks: steady pulse, every beat %d ms apart (%.0f BPM), count-in included" % [b / 1000, FLICK_BPM]) and ok
+	ok = _check(f[0]["sound"] == "tick" and f[1]["sound"] == "tick" and f[2]["sound"] == "tick" and not f[2]["action"], "flicks: 3-tick count-in before the first bar") and ok
+	var three := true
+	var cues_ok := true
 	for i in dirs.size():
-		var bar := f.slice(i * 3, i * 3 + 3)
+		var bar := f.slice(3 + i * 3, 6 + i * 3)
 		three = three and bar[0]["sound"] in ["cue", "tick"] and bar[1]["sound"] == "tick" and bar[2]["sound"] == "go" and bar[2]["dir"] == dirs[i]
 		var want_cue := i == 0 or dirs[i] != dirs[i - 1]
 		cues_ok = cues_ok and (bar[0]["sound"] == "cue") == want_cue
-	ok = _check(even, "flicks: steady pulse, every beat %d ms apart (%.0f BPM)" % [b / 1000, FLICK_BPM]) and ok
-	ok = _check(three, "flicks: every bar is low/cue, low, HIGH with the slash on the HIGH beep") and ok
+	ok = _check(three, "flicks: every bar is cue/low, low, HIGH with the slash on the HIGH beep") and ok
 	ok = _check(cues_ok, "flicks: chime on beat 1 exactly when the direction changes") and ok
 	ok = _check(f.back()["sound"] == "end", "flicks: ends with the end chime") and ok
 	var q := beat_usec(STREAM_BPM)
 	var s := stream_schedule("L", 0)
 	var gos := s.filter(func(x: Dictionary) -> bool: return x["sound"] == "go")
 	ok = _check(gos.size() == 2 * STREAM_LEN, "stream: %d slashes" % gos.size()) and ok
-	var part1 := s.slice(0, 3 + STREAM_LEN)
-	var part2 := s.slice(3 + STREAM_LEN, 6 + 2 * STREAM_LEN)
-	ok = _check(part1[0]["sound"] == "cue" and part1[1]["sound"] == "tick" and part1[2]["sound"] == "tick", "stream: count-in chime, low, low") and ok
-	ok = _check(int(part1[3]["t"]) - int(part1[2]["t"]) == q and int(part1[4]["t"]) - int(part1[3]["t"]) == q, "stream part 1: quarter notes at %.0f BPM" % STREAM_BPM) and ok
-	ok = _check(part2[0]["sound"] == "cue" and int(part2[4]["t"]) - int(part2[3]["t"]) == q / 2, "stream part 2: new chime, then eighth notes") and ok
+	var n1 := 5 + STREAM_LEN
+	var part1 := s.slice(0, n1)
+	var part2 := s.slice(n1, n1 + 5 + STREAM_LEN)
+	ok = _check(part1[0]["sound"] == "cue" and part1.slice(1, 5).all(func(x: Dictionary) -> bool: return x["sound"] == "tick"), "stream: chime + 4-tick count-in") and ok
+	ok = _check(int(part1[2]["t"]) - int(part1[1]["t"]) == q and int(part1[5]["t"]) - int(part1[4]["t"]) == q and int(part1[6]["t"]) - int(part1[5]["t"]) == q, "stream part 1: count-in and slashes on quarter notes at %.0f BPM" % STREAM_BPM) and ok
+	ok = _check(part2[0]["sound"] == "cue" and int(part2[2]["t"]) - int(part2[1]["t"]) == q / 2 and int(part2[6]["t"]) - int(part2[5]["t"]) == q / 2, "stream part 2: new chime, count-in already at the NEW rate (eighths)") and ok
 	var alt := true
 	for i in range(1, gos.size()):
 		alt = alt and (gos[i]["dir"] != gos[i - 1]["dir"] or i == STREAM_LEN)

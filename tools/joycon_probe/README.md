@@ -45,13 +45,14 @@ Do this on the Linux box that drives the TV. Keep the wrist straps on.
 5. **Record the trace set.** A "session" is one recording. Start one from the button list on the left of the probe window, or with its key. The probe writes one `.jsonl` file per session when it ends, into **`tools/joycon_probe/recordings/`**. The window shows that path and the files saved so far; **Open recordings folder** opens it. The folder is gitignored. Esc stops a session early (the partial file is kept and marked "aborted").
 
    **How the prompts work.** The instructions stay on screen for about 2.5 s. After that, every action is a bar of three beeps at a steady tempo:
+   Each session starts with a **count-in** of low beeps at its tempo, numbered down on screen (3 2 1), so you have the beat before the first action. A stream's second part counts in at its new, faster rate.
    - **beat 1**: a rising **chime** if the action is new, so read the screen. If it's the same action as last time, it's a plain low beep.
    - **beat 2**: a low beep
    - **beat 3**: a **HIGH beep**: do it now
 
    A falling chime means the session is finished.
 
-   **Ready stance**: hold each Joy-Con like a sword hilt: upright, stick on top, centred in front of you, pointing at the screen. Slash from the wrist and forearm, and come back to the ready stance after each slash.
+   **Ready stance**: hold each Joy-Con like a sword hilt: upright, stick on top, centred in front of you. The game imagines the saber extending forward from your fist toward the screen. **Use wired or HDMI audio while recording.** Bluetooth earbuds share the radio with the Joy-Cons and wrecked the left Joy-Con's data last time. Slash from the wrist and forearm, and come back to the ready stance after each slash.
 
    | Key | Session | What you do |
    |---|---|---|

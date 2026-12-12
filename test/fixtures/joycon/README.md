@@ -26,5 +26,20 @@ These come from reading SDL 3.2.28 `SDL_hidapi_switch.c` (`HandleCombinedControl
 | Stick click | `JOY_BUTTON_LEFT_STICK` (7) | `JOY_BUTTON_RIGHT_STICK` (8) | |
 | Stick | `JOY_AXIS_LEFT_X/Y` (0, 1) | `JOY_AXIS_RIGHT_X/Y` (2, 3) | |
 
+Confirmed in the recordings: right R = 10 and right SL = 18 (the grip presses them by accident). No left-hand buttons were recorded at all; that's either the bad left link or the grip.
+
+## Recordings (12 Dec 2026, Godot 4.7.1 Fedora build, probe 0.1.0)
+
+| File | Session | Notes |
+|---|---|---|
+| `20261212_132622_rest.jsonl` | Rest, 60 s | R drift 0.2 °/min after bias removal; L 1.5 °/min, but L only gives 16 Hz |
+| `20261212_1331{38,55}_ready_stance.jsonl` | Ready stance | Long axis vertical: R device +X up, L device −X up |
+| `20261212_133213_flicks_L.jsonl` | Left singles | **L link poor** (26 Hz, 512 gaps > 50 ms). Not used for tuning |
+| `20261212_133337_flicks_R.jsonl` | Right singles | 70 Hz, no gaps. flick_lab: 39/40 |
+| `20261212_133502_stream_L.jsonl` | Left streams | L link poor |
+| `20261212_133530_stream_R.jsonl` | Right streams | 25/32. The count-in was messy (old probe) |
+
+The song session (Panic! at the Disco, "The Greatest Show", Expert map by Stumi, played along at 77 BPM) is **not committed**. It lives in `test/fixtures/local/`; see `../README.md`.
+
 ### Notes
-Anything odd: duplicate devices, disconnects, lag, a hand label that's wrong.
+- Bluetooth audio (earbuds) was probably on during these recordings. Godot reported 240 ms of output latency. Re-record the left hand without it.

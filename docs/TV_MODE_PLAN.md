@@ -28,11 +28,20 @@ These were checked against the actual Godot 4.7.2 sources and binary, not taken 
 5. **The headless audio clock advances in real time.** With the default and Dummy drivers, `AudioStreamPlayer.get_playback_position()` tracks wall time to within about 40 ms. That means headless gameplay simulation is possible (Phase 4), as long as tests run in real time; `Engine.time_scale` doesn't speed up audio.
 6. The OpenXR vendors plugin isn't in the repo (it's gitignored at `/addons/godotopenxrvendors`). It must be **≥ v4.3.1**, which includes the "space warp crash on Godot 4.7" fix. v5.x requires Godot 4.6 or newer, which is also fine.
 
-Still unverified (only hardware can answer these; Phase 0):
-- Whether the user's distro gives SDL access to `/dev/hidraw*` (the HIDAPI path), or whether SDL falls back to evdev with `hid-nintendo`. SDL 3's Linux backend can attach the kernel's separate "Joy-Con IMU" evdev node as a sensor, but we haven't confirmed that with Godot.
-- Duplicate devices. Godot PR #87925 has a report of one Joy-Con using 2 slots.
-- Interference from `joycond` or Steam Input.
-- Real axis signs, button indices in vertical mode, and the actual sensor rate Godot reports.
+### 1a. Hardware results (Phase 0, user's Fedora 45 box, 12 Dec 2026)
+- SDL's HIDAPI driver owns both Joy-Cons; `hid_nintendo` is built into the kernel. With the launcher hints there are 2 devices, both with `motion=true` at an SDL rate of 200 Hz. joycond and Steam aren't involved. A keyboard's "System Control" node also shows up as a joypad.
+- Buttons seen during play are consistent with the SDL map: R=10, R-SL=18. Gripping presses SL/SR by accident.
+- Godot's distinct-sample rate is **~66–75 Hz** on the right Joy-Con, which is one SDL report per frame.
+- **The left Joy-Con's radio link was bad in every recording:** 15–30 Hz, gaps up to 660 ms, and a disconnect about 2 minutes into the song session. In the earlier `--report` run without audio playing it ran at 88 Hz. Prime suspect: Bluetooth audio (Nothing Ear earbuds were paired, and Godot reported 240 ms of output latency, which is typical of BT audio) sharing the radio. Re-record the left hand with wired or HDMI audio before tuning anything for it.
+- Gyro peaks reach ~36 rad/s (≈2000 °/s), the Joy-Con's full-scale range, so fast slashes **saturate**.
+
+### 1b. What the recordings taught us about flicks (right hand; `tools/flick_lab`)
+1. **The player holds the Joy-Con upright like a hilt.** Left/right slashes are rotations about the *vertical* axis, and up/down are rotations about the horizontal *right* axis. If the blade were the Joy-Con's long axis, a left/right slash would barely move its tip. So **the virtual saber points forward out of the fist (toward the screen)**, the way Beat Saber controllers are held: swipe = `(-ω_world.y, ω_world.x)`.
+2. **Judge in the world frame, never the device frame.** The Joy-Con rolls in the hand over a song (seen in the data: the device's "toward player" axis wandered over ±180° at rest). The gyro measures real rotation, so world-frame ω doesn't care about grip. The tilt reference comes from gravity, so pitch is reliable.
+3. **Yaw drifts**, through saturation, sample loss and no magnetometer. Pure integration was fine for about 90 s, then up/down flipped. The fix is **self-calibrating yaw**: an up/down-ish flick rotates about the world right axis, so after each flick its horizontal axis's mod-180° deviation from X is fed back with gain 0.3. The device-face guard idea failed (point 2), so it's not used.
+4. **Results:** prompted right-hand singles were **39/40** correct (1 wrong direction). Right-hand streams were 25/32, and all 7 misses are at the messy count-in or at 4/s. In the song session (Expert, aligned automatically at 186/257 note times vs ~80 for a random offset), 157/256 swings were hit, 28 had the wrong direction and 71 had no flick. Many of the no-flick ones are notes the player skipped while air-playing; the rest are dense passages where the simple detector merges strokes.
+5. **Timing:** the slash peaks a consistent **~130–170 ms after the beep** (IQR ±25 ms in the song). That's the sum of BT audio delay and human motion time, and it's what Phase 5's latency calibration measures.
+6. **Splitting a merged down/up stream on direction reversal** fixes fast streams (+3/32), but splits wind-ups off single slashes (−6/40) if done naively. Tuning it is Phase 4 work; the harness measures both.
 
 ## 2. Core design
 
@@ -69,16 +78,14 @@ The game isn't tied to Nintendo hardware. The goal is to support third-party Joy
   2. **Optional idle leak.** While the hand is still, pull yaw slowly toward forward.
 - Run `start/stop_joy_motion_sensors_calibration()` at startup with an "Put both Joy-Cons down" prompt, and again from settings.
 
-### 2.3 Flick detector (per Joy-Con, pure function of the sample stream; unit-testable)
-- Blade axis `b` is the Joy-Con's long axis, captured at grip calibration. Tip velocity direction is `v = ω_world × b_world`. Project `v` onto the screen plane (world XY, since the player faces −Z) to get a 2D swipe vector. This is the same quantity the VR path compares with the cube's arrow (`BeepCube.cut`, `cut_direction_xy`).
-- State machine:
-  1. `IDLE`
-  2. → `ACTIVE` when |ω⊥b| > `T_on` (start at ~6 rad/s ≈ 340°/s)
-  3. While active, accumulate the swipe vector, weighted by |ω|, and track the peak time.
-  4. → emit a `Flick{hand, dir: Vector2, strength, t_peak}` when |ω| < `T_off` (hysteresis), or when a maximum duration is reached.
-  5. → `REFRACTORY` for ~60 ms.
-- The swing direction is the **accumulated** swipe vector, not the peak sample. This is more robust against the sample loss described in §1.3.
-- **The return stroke isn't suppressed here.** In Beat Saber, alternating down/up flicks are the normal pattern, so the recoil is often the next intended swing. Recoils are handled by the judge's window instead (below).
+### 2.3 Flick detector (per controller, pure function of the sample stream; unit-testable)
+Reference implementation: `tools/flick_lab/flick_lab.py`. The GDScript port must reproduce it and reach its baselines on the same fixtures.
+- **Attitude:** quaternion from gyro integration. Tilt is pulled toward gravity while |ω| < 3 rad/s and |a|≈g. The initial yaw puts device +Z (SDL "toward the player") on world +Z.
+- **Swipe vector:** world ω, virtual saber pointing forward: `swipe = (-ω_w.y, ω_w.x)` (§1b.1).
+- **State machine:** `IDLE` → `ACTIVE` when |ω| > 6 rad/s. → emit `Flick{hand, dir, strength, t_peak}` when |ω| < 3 rad/s. → 60 ms refractory. Direction is the |ω|-weighted swipe over samples at or above 50 % of the peak, which is robust to sample loss and saturation.
+- **Yaw self-calibration** after each flick (§1b.3).
+- **Return strokes aren't suppressed.** Recoils are handled by the judge's window (§2.4).
+- Phase 4 adds stream splitting on direction reversal (§1b.6), measured against both singles and streams.
 
 ### 2.4 Flick judge (TV mode only)
 - Song time = `song_player.get_playback_position() + AudioServer.get_time_since_last_mix() - AudioServer.get_output_latency() - Settings.tv_input_offset`. The last term is the user's calibration offset for TV, HDMI and Bluetooth latency (Phase 5).
@@ -89,9 +96,11 @@ The game isn't tied to Nintendo hardware. The goal is to support third-party Joy
   - A flick with no note in its window does nothing (air swings aren't penalised).
 - Scoring reuses the VR formula, using time instead of distance. `beat_accuracy` uses the existing `clamp((1-|z|)/0.5)` with `z = dt * speed`. `cut_angle_accuracy` comes from the dot product. Distance accuracy is fixed at 1.0, and the travel bonus is replaced by a strength term. This goes through `Scoreboard.note_cut(..., swing_scoring=false)`, which needs an override parameter because the function currently reads the global setting.
 - Cut visuals: `_start_cut_pieces(Plane)` with the plane built from the flick direction through the cube centre. Rumble on the matching Joy-Con.
+- **Multi-note swings** (stacks, sliders, curved swings): same-colour notes on the same beat, or up to 1/4 beat apart with compatible directions, form one swing. **Only the centremost note is judged** (closest to the grid centre for a stack, the temporal middle for a slider). The others are cut along with it, scored the same. The Expert map of the user's test song has 13 such right-hand swings. *Stretch (Phase 6):* judge each note of the swing separately (a long or curved swing must pass through all of them).
 - Chains: cutting the head cuts its links. Arcs: unchanged (visual only).
 - Misses: the judge calls `on_miss()` when the late window closes. Cuttable's own `MISS_Z` check stays as a backstop.
 - **Bombs and walls in v1:** TV mode forces "No Bombs" (the existing `DIFFICULTY_BOMBS` toggle) and a new "No Walls". Phase 6 can bring back bombs (using the saber's pointing direction to decide which lane is "hit") and walls (left-stick lean and duck).
+- **Buttons during a song:** exactly **one** mapped button per controller, the minus/plus button (`JOY_BUTTON_BACK` on the left, `JOY_BUTTON_START` on the right), which pauses. Everything else is ignored while playing, because the grip presses SL/SR (and sometimes R) by accident. Menus use the profile's select/back roles.
 - **Highscores:** add a `DIFFICULTY_TV_FLICK` bit to the free upper bits so TV scores never mix with VR scores. Fix the `HANDEDNESS_IGNORE`/`FORCE_RIGHT` collision (CLAUDE.md finding #2) first, so the bit layout is settled before we add to it.
 
 ## 3. Test strategy (the agent works headless; the user has the hardware)
@@ -100,7 +109,7 @@ The game isn't tied to Nintendo hardware. The goal is to support third-party Joy
 |---|---|---|---|
 | **T0 static** | `--headless --import` succeeds. No new parse errors. The typed-GDScript warnings already in use apply to new files. | Agent container and CI | Godot 4.7.2 binary |
 | **T1 unit** | AttitudeFilter, FlickDetector, FlickJudge, the time↔z maths, SaberInput edge detection, device assignment | Agent and CI | **GdUnit4 6.2.x** (supports 4.5–4.7.1, run against 4.7.2 in Phase 1). Its CLI runner needs `--ignoreHeadlessMode`; that's safe because these suites don't call `simulate_*`. |
-| **T2 trace replay** | **Real Joy-Con recordings** from the user's hardware, stored in `test/fixtures/joycon/*.jsonl`, replayed through `ReplaySaberInput`. Assert direction accuracy, timing error, false-positive rate, and drift while still. | Agent and CI | The Phase 0 recorder produces *labelled* traces: it prompts "flick ↓ on the click" 8 directions × N times, so the labels come from the prompts. |
+| **T2 trace replay** | **Real Joy-Con recordings** from the user's hardware, stored in `test/fixtures/joycon/*.jsonl`, replayed through `ReplaySaberInput`. Personal or copyrighted data (the song session and its map) lives in the gitignored `test/fixtures/local/`; tests that need it skip when it's absent. `tools/flick_lab/flick_lab.py` is the reference harness. Assert direction accuracy, timing error, false-positive rate, and drift while still. | Agent and CI | The Phase 0 recorder produces *labelled* traces: it prompts "flick ↓ on the click" 8 directions × N times, so the labels come from the prompts. |
 | **T3 headless gameplay** | Boot `BeepSaber_Game.tscn` headless, force `input_mode=bot`, and play the bundled `TheFatRat_Timelapse/EasyStandard` for 30–60 s in real time (§1.5). The perfect bot must get 0 misses. The wrong-direction bot must get 0 cuts. The bot with recoils must get 0 bad cuts. VR-path regression: the sim provider boots with no script errors. | Agent and CI | GdUnit4 scene runner or a plain `-s` test script with a hard timeout. Judge results from the JUnit report and the log, because Godot's exit code is unreliable in headless mode. |
 | **T4 visual smoke** (optional) | Screenshots of the TV camera, HUD and menus | Agent, only if Xvfb and lavapipe/OpenGL are installable in the container | `--rendering-driver opengl3` under Xvfb. The agent inspects the images. |
 | **H hardware acceptance** | A per-phase checklist run on the TV box and the Quest. Short reports or new traces get committed back. | User | §5 |
@@ -124,6 +133,8 @@ H (user):
 2. Run the probe **with and without** the environment variables. Report the device list each time.
 3. If motion sensors aren't detected, add a udev rule for hidraw access (the Steam `steam-devices` rules cover Nintendo) and retry.
 4. Record the trace set and commit it to `test/fixtures/joycon/`.
+
+Status (12 Dec 2026): **right hand passed, left hand needs a re-record.** Results are in §1a/§1b; 7 traces are committed, and the song session is kept locally only (`test/fixtures/local/`, gitignored). Remaining H0 item: re-record left-hand slashes and streams with Bluetooth audio off (§1a). Also re-record the right-hand streams if you like, now that the probe counts in properly.
 
 Exit: two separate devices, both reporting `has_joy_motion_sensors == true`, a sensor rate of at least 60 Hz, a documented button map, and at least 3 labelled trace files. If this fails, fallback options: a GDExtension that reads `hid-nintendo` evdev directly, or a small DSU/cemuhook bridge. Decide on one before Phase 3.
 
@@ -164,7 +175,7 @@ H: on the TV, open controller setup, check that the Joy-Cons are pre-assigned an
 
 Agent tests:
 - T1: detector state machine on synthetic signals; judge rules (window, wrong direction then right direction, recoil, stacks, one-saber, handedness).
-- T2: on the labelled traces, direction accuracy ≥ 95%, median timing error ≤ 30 ms, and ≤ 1 false flick per minute on the still trace. Tune thresholds against the fixtures, not by guessing.
+- T2: the GDScript detector replays the committed fixtures and the local song session (skipped in CI when absent). It must match or beat `tools/flick_lab` (right hand today: singles ≥ 38/40, streams ≥ 24/32, song ≥ 60 % hit), with ≤ 1 false flick per minute on the rest trace. Tune against the fixtures, not by guessing. Target for v1: song ≥ 80 % hit.
 - T3: perfect, wrong-direction and recoil bots on Timelapse Easy.
 H: play Timelapse Easy and one downloaded Normal or Hard map on the TV. Report whether misses felt fair, and record any session that felt wrong, using the probe's in-game record flag.
 
@@ -180,6 +191,7 @@ H: a full session on the TV, menu to results, without touching the keyboard.
 - Lane-aware pointing: use the pivot pose to pick a lane, which brings back bombs.
 - Lean and duck walls on the left stick.
 - A per-direction sensitivity editor.
+- Multi-block swings: judge every note of a stack, slider or curved swing, instead of only the centremost one (§2.4).
 - Re-evaluate Godot 4.8 or 4.8.1. Phase 0 fact #3 (one sample per frame) may change; a per-sample event API would improve the detector.
 
 ## 5. Risks

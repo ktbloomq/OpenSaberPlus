@@ -7,3 +7,6 @@ src_data
 .godot/
 android/build/*
 /addons/godotopenxrvendors
+
+# Uncommitted test data (personal recordings, copyrighted songs). See test/fixtures/README.md
+test/fixtures/local/
