@@ -26,10 +26,10 @@ There is one demo song included that is part of the deployed package.
 You can play custom songs by downloading them in the in-game menu. 
 
 # Tests
-`test/run_tests.sh` runs every headless check: import, GdUnit4 suites in `test/gdunit/`, the Joy-Con flick reference (`tools/flick_lab`) and the probe self-test. GitHub Actions runs it on every push once `ci/github-actions-test.yml` is moved to `.github/workflows/test.yml`.
+`test/run_tests.sh` runs every headless check: import, GdUnit4 suites in `test/gdunit/`, the Joy-Con flick reference (`tools/flick_lab`) and the probe self-test.
 
 # TV mode (work in progress)
-This fork is adding a non-VR "TV mode" driven by Joy-Con wrist flicks. See `docs/TV_MODE_PLAN.md`.
+This fork is adding a non-VR "TV mode" driven by Joy-Con wrist flicks. See `docs/TV_MODE_PLAN.md`. The OpenXR/VR code is currently unmaintained (no headset to test with).
 
 # Credits
 The included Music Track is Time Lapse by TheFatRat (https://www.youtube.com/watch?v=3fxq7kqyWO8)

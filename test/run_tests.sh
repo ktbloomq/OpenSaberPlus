@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs every automated check that works headless (tiers T0-T3 in docs/TV_MODE_PLAN.md).
 #   GODOT=/path/to/Godot_v4.7.2-stable_linux.x86_64 test/run_tests.sh
-# Exit 0 only if all pass. Used by CI (.github/workflows/test.yml) and locally.
+# Exit 0 only if all pass.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
