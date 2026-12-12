@@ -9,7 +9,7 @@
 | Controllers | **Original Switch 1 Joy-Cons**, one per hand, over Bluetooth | The mainline kernel `hid-nintendo` driver (since 5.16) and SDL3's HIDAPI driver both read their IMU. Joy-Con 2 has no mainline gyro support (Linux 7.4 is USB-only and has no IMU), so it's out of scope. |
 | Play model | **Physical wrist flick**: the gyro detects the swing direction, judged against the next note of that hand's colour (Wii-style) | Needs a new judging path. The physics and raycast cut path can't be fed by orientation-only data (CLAUDE.md §3.3). |
 | Engine | **Godot 4.7.2-stable** (18 Aug 2026) | The joypad motion API (`Input.*joy_motion*`, `get_joy_gyroscope`) arrived in 4.7 and is still marked *experimental*. 4.8 shipped on 10 Dec 2026; reconsider it after it has had a patch release. |
-| VR | **Keep it working.** TV mode is an additional mode, chosen at runtime. | Every phase ends with a VR regression check that the user runs on the headset. |
+| VR | **Treated as abandoned code** (decided 12 Dec 2026: the user has no headset, so OpenXR can't be tested). TV mode is the main mode. XR code stays in place, still has to compile and boot headless (the existing tests cover that), but gets no hardware checks and no new features. Removing it is considered in Phase 7. | No Quest checks. Refactors may simplify around XR instead of preserving its exact behaviour. |
 | Target box | Linux desktop or HTPC connected to the TV, using the Linux/X11 export preset. Not Android TV. | Android has no joypad gyro in the Godot 4.7 API. |
 
 ## 1. What we verified (12 Dec 2026)
@@ -59,7 +59,7 @@ These were checked against the actual Godot 4.7.2 sources and binary, not taken 
 ```
 Input providers (one per hand)            Gameplay consumers
 ─────────────────────────────             ──────────────────────────────────
-XRSaberInput    (XRController3D)  ┐       LightSaber visual + SwingableRayCast  (VR cut path, unchanged)
+XRSaberInput    (XRController3D)  ┐       LightSaber visual + SwingableRayCast  (VR cut path, unmaintained)
 SimSaberInput   (keyboard/mouse)  ├─►  SaberInput  ─►  UIRaycast menus (laser)
 JoyConSaberInput(SDL joypad)      │   (Node3D pose,   Pause / buttons / rumble
 ReplaySaberInput(trace file)      │    buttons,       FlickDetector ─► FlickJudge ─► Cuttable.judge_flick()
@@ -67,7 +67,7 @@ BotSaberInput   (scripted)        ┘    rumble)                                
 ```
 - `SaberInput` is the abstraction introduced in CLAUDE.md §5.2. It covers pose, buttons, `movement_aabb`, rumble, and `pause_just_pressed()`.
 - **The Joy-Con pose is orientation-only, pivoting around a fixed virtual wrist** (default world positions (±0.3, 1.1, 0.9) when the player stands at z≈1). The visible saber therefore moves the way you'd expect. The **existing `UIRaycast` laser works in menus unchanged**: point the Joy-Con, press ZR/ZL to click. This avoids building a separate menu-cursor system.
-- In TV mode the sabers' `SwingableRayCast` is **disabled**, and notes are judged only by `FlickJudge`. The physics cut path stays exactly as it is for VR.
+- In TV mode the sabers' `SwingableRayCast` is **disabled**, and notes are judged only by `FlickJudge`. The physics cut path is left in place for VR but no longer maintained.
 - `Settings.input_mode` takes `auto | xr | motion | sim`. In `auto`: if `vr.inVR`, use XR; otherwise, if a saved controller assignment (§2.1a) is connected, use motion; otherwise open the controller setup screen.
 
 ### 2.1a Controller setup screen (any gyro controller, user-chosen)
@@ -119,16 +119,16 @@ Reference implementation: `tools/flick_lab/flick_lab.py`. The GDScript port must
 
 | Tier | What | Runs where | Tooling |
 |---|---|---|---|
-| **T0 static** | `--headless --import` succeeds. No new parse errors. The typed-GDScript warnings already in use apply to new files. | Agent container and CI | Godot 4.7.2 binary |
-| **T1 unit** | AttitudeFilter, FlickDetector, FlickJudge, the time↔z maths, SaberInput edge detection, device assignment | Agent and CI | **GdUnit4 6.2.x** (supports 4.5–4.7.1, run against 4.7.2 in Phase 1). Its CLI runner needs `--ignoreHeadlessMode`; that's safe because these suites don't call `simulate_*`. |
-| **T2 trace replay** | **Real Joy-Con recordings** from the user's hardware, stored in `test/fixtures/joycon/*.jsonl`, replayed through `ReplaySaberInput`. Personal or copyrighted data (the song session and its map) lives in the gitignored `test/fixtures/local/`; tests that need it skip when it's absent. `tools/flick_lab/flick_lab.py` is the reference harness. Assert direction accuracy, timing error, false-positive rate, and drift while still. | Agent and CI | The Phase 0 recorder produces *labelled* traces: it prompts "flick ↓ on the click" 8 directions × N times, so the labels come from the prompts. |
-| **T3 headless gameplay** | Boot `BeepSaber_Game.tscn` headless, force `input_mode=bot`, and play the bundled `TheFatRat_Timelapse/EasyStandard` for 30–60 s in real time (§1.5). The perfect bot must get 0 misses. The wrong-direction bot must get 0 cuts. The bot with recoils must get 0 bad cuts. VR-path regression: the sim provider boots with no script errors. | Agent and CI | GdUnit4 scene runner or a plain `-s` test script with a hard timeout. Judge results from the JUnit report and the log, because Godot's exit code is unreliable in headless mode. |
+| **T0 static** | `--headless --import` succeeds. No new parse errors. The typed-GDScript warnings already in use apply to new files. | Agent | Godot 4.7.2 binary |
+| **T1 unit** | AttitudeFilter, FlickDetector, FlickJudge, the time↔z maths, SaberInput edge detection, device assignment | Agent | **GdUnit4 6.2.x** (supports 4.5–4.7.1, run against 4.7.2 in Phase 1). Its CLI runner needs `--ignoreHeadlessMode`; that's safe because these suites don't call `simulate_*`. |
+| **T2 trace replay** | **Real Joy-Con recordings** from the user's hardware, stored in `test/fixtures/joycon/*.jsonl`, replayed through `ReplaySaberInput`. Personal or copyrighted data (the song session and its map) lives in the gitignored `test/fixtures/local/`; tests that need it skip when it's absent. `tools/flick_lab/flick_lab.py` is the reference harness. Assert direction accuracy, timing error, false-positive rate, and drift while still. | Agent | The Phase 0 recorder produces *labelled* traces: it prompts "flick ↓ on the click" 8 directions × N times, so the labels come from the prompts. |
+| **T3 headless gameplay** | Boot `BeepSaber_Game.tscn` headless, force `input_mode=bot`, and play the bundled `TheFatRat_Timelapse/EasyStandard` for 30–60 s in real time (§1.5). The perfect bot must get 0 misses. The wrong-direction bot must get 0 cuts. The bot with recoils must get 0 bad cuts. VR-path regression: the sim provider boots with no script errors. | Agent | GdUnit4 scene runner or a plain `-s` test script with a hard timeout. Judge results from the JUnit report and the log, because Godot's exit code is unreliable in headless mode. |
 | **T4 visual smoke** (optional) | Screenshots of the TV camera, HUD and menus | Agent, only if Xvfb and lavapipe/OpenGL are installable in the container | `--rendering-driver opengl3` under Xvfb. The agent inspects the images. |
-| **H hardware acceptance** | A per-phase checklist run on the TV box and the Quest. Short reports or new traces get committed back. | User | §5 |
+| **H hardware acceptance** | A per-phase checklist run on the TV box with the Joy-Cons. Short reports or new traces get committed back. | User | §5 |
 
-CI: `.github/workflows/test.yml` on `ubuntu-latest` downloads the Godot 4.7.2 Linux binary, caches it, then runs T0 → T1 → T2 → T3 on every push and PR.
+All tiers run with one command, `test/run_tests.sh`. The agent runs it before every push and reports the result in the PR. No hosted CI: it's optional and was dropped (12 Dec 2026).
 
-Workflow: each phase is a branch `tv/pN-<name>` with a PR into `godot-4-port`. The agent pushes code with green CI. The user pulls it, runs the H checklist, and posts results or traces. A phase merges only when CI and H are both green.
+Workflow: each phase is a branch `tv/pN-<name>` with a PR into `godot-4-port`. The agent pushes code once `test/run_tests.sh` passes. The user pulls it, runs the H checklist, and posts results or traces. A phase merges only when `test/run_tests.sh` and H are both green.
 
 ## 4. Phases
 
@@ -152,12 +152,12 @@ Exit: two separate devices, both reporting `has_joy_motion_sensors == true`, a s
 
 ### Phase 1: Engine upgrade and test harness
 - Bump `config/features` to 4.7 and re-import. Fix the `uid://` warnings by re-saving the affected scenes. Remove the inert `3d/physics_engine="Bullet"`. Update the README and BUILDNOTES (Godot 4.7.2, vendors plugin ≥ v4.3.1).
-- Add GdUnit4 under `addons/gdUnit4`, `test/`, the CI workflow, and the T3 boot smoke test.
+- Add GdUnit4 under `addons/gdUnit4`, `test/`, `test/run_tests.sh`, and the T3 boot smoke test.
 - Fix CLAUDE.md finding #1 (the dangling `_on_right_controller_button_pressed` connection).
 
 Agent tests: T0, T3-boot.
-H: Quest build installs and a song is playable. PCVR, if available, also plays.
-Exit: CI green, VR OK.
+H: open the project in Godot 4.7.x on the TV box; it imports without new errors and plays the bundled song in desktop (non-VR) mode.
+Exit: `test/run_tests.sh` green.
 
 ### Phase 2: `SaberInput` refactor (no behaviour change)
 - `SaberInput`, `XRSaberInput`, `SimSaberInput`.
@@ -167,7 +167,7 @@ Exit: CI green, VR OK.
 - Fix finding #4 (`vr_slider` hand choice).
 
 Agent tests: T1 for SaberInput edge logic, T3 boot with the sim provider, and a grep check that no gameplay file references `BeepSaberController` any more.
-H: VR regression (menus, a full song, pause/resume, left-handed mode).
+H: desktop mode still works: menus, a full song, pause/resume, left-handed mode.
 
 ### Phase 3: Motion-controller provider, setup screen, pose and menus
 - `MotionSaberInput` (generic over any SDL motion joypad): AttitudeFilter, pivot pose, grip and gyro calibration flow, recenter, rumble through `Input.start_joy_vibration`. Button roles come from the device profile.
@@ -187,7 +187,7 @@ H: on the TV, open controller setup, check that the Joy-Cons are pre-assigned an
 
 Agent tests:
 - T1: detector state machine on synthetic signals; judge rules (window, wrong direction then right direction, recoil, stacks, one-saber, handedness).
-- T2: the GDScript detector replays the committed fixtures and the local song session (skipped in CI when absent). It must match or beat `tools/flick_lab` (right hand today: singles ≥ 38/40, streams ≥ 24/32, song ≥ 60 % hit), with ≤ 1 false flick per minute on the rest trace. Tune against the fixtures, not by guessing. Target for v1: song ≥ 80 % hit.
+- T2: the GDScript detector replays the committed fixtures and the local song session (skipped when absent). It must match or beat `tools/flick_lab` (right hand today: singles ≥ 38/40, streams ≥ 24/32, song ≥ 60 % hit), with ≤ 1 false flick per minute on the rest trace. Tune against the fixtures, not by guessing. Target for v1: song ≥ 80 % hit.
 - T3: perfect, wrong-direction and recoil bots on Timelapse Easy.
 H: play Timelapse Easy and one downloaded Normal or Hard map on the TV. Report whether misses felt fair, and record any session that felt wrong, using the probe's in-game record flag.
 
@@ -206,6 +206,9 @@ H: a full session on the TV, menu to results, without touching the keyboard.
 - Multi-block swings: judge every note of a stack, slider or curved swing, instead of only the centremost one (§2.4).
 - Re-evaluate Godot 4.8 or 4.8.1. Phase 0 fact #3 (one sample per frame) may change; a per-sample event API would improve the detector.
 
+### Phase 7: XR decision
+- Decide whether to delete the OpenXR/Quest code paths (`XRSaberInput`, the OQ_Toolkit XR parts, `MixedReality`, the vendors plugin setup, the Quest export preset) or keep them dormant. Removing them shrinks the codebase and the input abstraction.
+
 ## 5. Risks
 
 | Risk | Likelihood | Mitigation |
@@ -215,5 +218,5 @@ H: a full session on the TV, menu to results, without touching the keyboard.
 | Recoils cause wrong-direction cuts in fast streams | Medium | The judge waits for a matching flick before penalising (§2.4), and the T2/T3 recoil tests cover it |
 | TV, HDMI and Bluetooth latency of 50–150 ms | High | Calibration offset (Phase 5); timing is judged at the peak time |
 | Sample loss at low frame rates | Low–medium | Accumulated-direction detector, and physics/main loop held at ≥60 Hz in TV mode |
-| A VR regression we can't see headless | Medium | H-check on the Quest every phase; the XR code path is only touched in Phase 2 |
+| XR code rots unnoticed | Accepted | XR is abandoned (§0). Headless boot tests keep it compiling until Phase 7 decides on removal |
 | Players hitting the TV or people nearby | Real | Tell players to wear the wrist straps; show a "clear space" notice on first launch |

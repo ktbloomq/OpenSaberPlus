@@ -1,4 +1,7 @@
-Works with Godot 4.6 and the v4 version of the XR Vendors file.
+Works with Godot 4.7.2-stable and the OpenXR vendors plugin v4.3.1 or newer (v4.3.1 fixes a
+space-warp crash on Godot 4.7; v5.x also works).
 
-In Godot, do Project > Install Android build template. Then copy 
+In Godot, do Project > Install Android build template. Then copy
 android_build_src_main_AndroidManifest.xml to android/build/src/main/AndroidManifest.xml.
+
+Tests: GODOT=/path/to/Godot_v4.7.2-stable_linux.x86_64 test/run_tests.sh (headless).

@@ -10,3 +10,6 @@ android/build/*
 
 # Uncommitted test data (personal recordings, copyrighted songs). See test/fixtures/README.md
 test/fixtures/local/
+
+# GdUnit4 output
+reports/
