@@ -1,0 +1,24 @@
+; Joy-Con probe: standalone Godot 4.7 project (Phase 0 of docs/TV_MODE_PLAN.md).
+; The parent game project ignores tools/ via tools/.gdignore.
+config_version=5
+
+[application]
+
+config/name="JoyConProbe"
+run/main_scene="res://probe.tscn"
+config/features=PackedStringArray("4.7")
+run/max_fps=250
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/vsync/vsync_mode=0
+
+[input_devices]
+
+joypads/ignore_joypad_on_unfocused_application=false
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
