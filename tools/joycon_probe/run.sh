@@ -46,6 +46,7 @@ case "$version" in
 esac
 
 if [[ ! -d "$DIR/.godot" ]]; then
-	"$GODOT_BIN" --headless --path "$DIR" --import >/dev/null 2>&1 || true # first run: build the class cache
+	# First run: build the class cache. Some distro builds abort on exit after a successful import; harmless.
+	("$GODOT_BIN" --headless --path "$DIR" --import >/dev/null 2>&1) 2>/dev/null || true
 fi
 exec "$GODOT_BIN" ${godot_flags[@]+"${godot_flags[@]}"} --path "$DIR" -- ${args[@]+"${args[@]}"}

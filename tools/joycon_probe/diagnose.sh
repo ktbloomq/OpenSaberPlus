@@ -10,7 +10,9 @@ uname -r
 echo "session: ${XDG_SESSION_TYPE:-?}  user: $(id -un) groups: $(id -Gn)"
 
 section "kernel driver"
-if lsmod 2>/dev/null | grep -q '^hid_nintendo'; then echo "hid_nintendo: loaded"; else echo "hid_nintendo: NOT loaded (modinfo: $(modinfo -F version hid_nintendo 2>/dev/null || echo 'not found'))"; fi
+if lsmod 2>/dev/null | grep -q '^hid_nintendo'; then echo "hid_nintendo: loaded as module"
+elif [[ -d /sys/bus/hid/drivers/nintendo ]]; then echo "hid_nintendo: built into the kernel (driver 'nintendo' registered)"
+else echo "hid_nintendo: not present"; fi
 
 section "possible interference"
 if command -v systemctl >/dev/null 2>&1; then

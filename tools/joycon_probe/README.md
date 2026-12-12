@@ -40,7 +40,7 @@ Do this on the Linux box that drives the TV. Keep the wrist straps on.
      Then run `sudo udevadm control --reload && sudo udevadm trigger`. The Steam `steam-devices` package ships equivalent rules.
 4. **Interactive check.** Run `./run.sh` and work through these:
    - Press **V**. Each Joy-Con buzzes in turn. Check that the `hand=` shown matches the one that buzzed.
-   - Press every button and move each stick, one at a time. Note the button numbers shown for: ZR, R, SL, SR, A, B, X, Y, +, Home, and stick click on the right; ZL, L, SL, SR, the arrow buttons, −, Capture, and stick click on the left.
+   - Spot-check the button map. It's already worked out in `test/fixtures/joycon/README.md`. The dashboard shows Godot's names, such as `10 RIGHT_SHOULDER` and `TRIG_R +1.00`. Press ZR, SL, SR and the stick on each Joy-Con, then tick the rows that match.
    - Press **C** with both Joy-Cons flat on a table (gyro calibration).
 5. **Record the trace set.** Grip: hold each Joy-Con upright like a sword hilt, stick on top, buttons facing you. Flick from the wrist; don't swing your whole arm.
    - **1**: still, 60 s (Joy-Cons on the table)
@@ -57,7 +57,7 @@ Do this on the Linux box that drives the TV. Keep the wrist straps on.
 Phase 0 is done when we have:
 - two separate devices, each reporting `motion=true`
 - an observed rate of at least 60 Hz
-- a documented button map
+- the button map spot-checked
 - at least 3 labelled trace files
 
 ## Agent / CI

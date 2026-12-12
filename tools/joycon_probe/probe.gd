@@ -17,6 +17,11 @@ const STILL_SECONDS := 60
 const GRIP_SECONDS := 10
 const MAX_AXES := 6 # JOY_AXIS_SDL_MAX
 const MAX_BUTTONS := 26 # JOY_BUTTON_SDL_MAX
+## Godot JoyButton names (= SDL3 gamepad layout, positional face buttons).
+const BUTTON_NAMES: PackedStringArray = ["A/south", "B/east", "X/west", "Y/north", "BACK", "GUIDE", "START",
+	"LEFT_STICK", "RIGHT_STICK", "LEFT_SHOULDER", "RIGHT_SHOULDER", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT",
+	"DPAD_RIGHT", "MISC1", "PADDLE1", "PADDLE2", "PADDLE3", "PADDLE4", "TOUCHPAD", "MISC2", "MISC3", "MISC4", "MISC5", "MISC6"]
+const AXIS_NAMES: PackedStringArray = ["LX", "LY", "RX", "RY", "TRIG_L", "TRIG_R"]
 
 enum Mode { IDLE, CALIBRATING, TIMED, PROMPTED, FREE }
 
@@ -91,6 +96,8 @@ func _enable_motion(dev: int) -> void:
 
 
 static func hand_of(dev: int) -> String:
+	if not Input.has_joy_motion_sensors(dev):
+		return "-" # e.g. keyboards whose media keys SDL exposes as a joystick
 	var n := Input.get_joy_name(dev) + " " + str(Input.get_joy_info(dev).get("raw_name", ""))
 	if n.contains("(L)") or n.to_lower().contains("left"):
 		return "L"
@@ -544,10 +551,10 @@ func _update_ui(now: int) -> void:
 		var pressed: PackedStringArray = []
 		for b in MAX_BUTTONS:
 			if Input.is_joy_button_pressed(dev, b as JoyButton):
-				pressed.append(str(b))
+				pressed.append("%d %s" % [b, BUTTON_NAMES[b]])
 		var ax: PackedStringArray = []
 		for i in MAX_AXES:
-			ax.append("%+.2f" % Input.get_joy_axis(dev, i as JoyAxis))
+			ax.append("%s %+.2f" % [AXIS_NAMES[i], Input.get_joy_axis(dev, i as JoyAxis)])
 		var motion := Input.has_joy_motion_sensors(dev)
 		lines.append("[b]#%d %s[/b]  hand=%s  motion=%s  rate=%.0f Hz (SDL says %.0f)  vib=%s  calibrated=%s" % [
 			dev, Input.get_joy_name(dev), hand_of(dev),
