@@ -41,6 +41,19 @@ func test_streams_right() -> void:
 	_prompted("20261212_141535_stream_R.jsonl", STREAMS_MIN)
 
 
+## H4 regression: gesture yaw corrections leaked into the shared filter and swung the visible
+## saber by up to 180 deg over a song. Only recentering may change the filter's yaw.
+func test_gestures_never_rotate_the_saber() -> void:
+	for f in ["20261212_141216_flicks_L.jsonl", "20261212_141345_flicks_R.jsonl", "20261212_141506_stream_L.jsonl"]:
+		var hand := "L" if f.contains("_L.") else "R"
+		var r: ReplaySaberInput = ReplaySaberInput.from_trace(FIX + f, hand)
+		r.run_until(r.trace.t_start + 2_000_000)
+		var y0 := r.filter.yaw_offset
+		r.run_until(r.trace.t_end + 1)
+		assert_int(r.detector.total).is_greater(20)
+		assert_float(r.filter.yaw_offset).override_failure_message("%s: saber yaw moved" % f).is_equal(y0)
+
+
 func test_no_false_flicks_at_rest() -> void:
 	var path := FIX + "20261212_132622_rest.jsonl"
 	var flicks := FlickEval.detect(path, "R")

@@ -89,11 +89,25 @@ func test_down_up_stream_without_a_pause_splits_in_two() -> void:
 	assert_float((flicks[1]["dir"] as Vector2).normalized().y).is_greater(0.9)
 
 
-func test_yaw_feedback_pulls_drifted_yaw_back() -> void:
+func test_yaw_feedback_corrects_gestures_but_never_moves_the_saber() -> void:
 	var f := _flat()
 	f.yaw_offset = deg_to_rad(20)  # drifted
 	var det := FlickDetector.new()
 	var t := 0
 	for k in 10:  # ten down slashes about device -X
 		t = _swing(det, f, t, Vector3.LEFT, 12.0)
-	assert_float(absf(rad_to_deg(f.yaw_offset))).is_less(2.0)
+	# The gesture frame is pulled back to level...
+	assert_float(absf(rad_to_deg(wrapf(f.yaw_offset + det.yaw_corr, -PI, PI)))).is_less(2.0)
+	# ...but the shared filter (what the saber/pointer show) is untouched.
+	assert_float(rad_to_deg(f.yaw_offset)).is_equal_approx(20.0, 1e-4)
+
+
+func test_flip_turns_only_the_gesture_frame() -> void:
+	var f := _flat()
+	var det := FlickDetector.new()
+	det.yaw_gain = 0.0
+	det.flip()
+	_swing(det, f, 0, Vector3.LEFT, 12.0)  # tip down...
+	var dir := det.take()[0]["dir"] as Vector2
+	assert_float(dir.normalized().y).is_greater(0.99)  # ...reads as up after a flip
+	assert_float(f.yaw_offset).is_equal(0.0)

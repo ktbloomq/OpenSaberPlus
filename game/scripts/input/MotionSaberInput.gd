@@ -162,12 +162,13 @@ func recenter() -> bool:
 			var yaw := filter.yaw_offset
 			filter.init_from_accel(a)
 			filter.yaw_offset = yaw
+	detector.reset_yaw()
 	return filter.recenter(profile().blade_axis)
 
 
 ## The judge found this hand's gestures consistently mirrored up/down: yaw is 180 deg off.
 func flip_yaw() -> void:
-	filter.yaw_offset = wrapf(filter.yaw_offset + PI, -PI, PI)
+	detector.flip()  # gestures only; the saber/pointer keep the recentered yaw
 
 
 func get_thumbstick() -> Vector2:

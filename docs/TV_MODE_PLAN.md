@@ -260,6 +260,10 @@ H: play Timelapse Easy and one downloaded Normal or Hard map on the TV. Report w
     - fully mirrored bot: recovered by flips;
     - wind-up + 200 ms late + recoil bot: 17/17, no misses.
 - **Startup fix (after H4):** the game started with the menu and results panel together, and the sabers frozen. Launching the project without the editor doesn't refresh Godot's `class_name` cache, so the scripts that use the new Phase 4 classes (`Scoreboard`, `HighscoreTable`, the main game script) failed to compile. `run-tv.sh` now re-imports when any script or scene is newer than `.godot/global_script_class_cache.cfg`. Reproduced by removing the classes from the cache: launching directly fails, and `run-tv.sh` re-imports once and then starts cleanly. A boot test for this comes in Phase 5.
+- **Fixes after the second H4 run (13 Dec 2026):** the game "still played with sabers" and the gyro had regressed.
+  - **Saber yaw:** `FlickDetector` wrote its yaw self-correction, and the judge's up/down flips, into the hand's shared `AttitudeFilter`. Replaying the song recording, that turned the visible saber by up to 180°, with 130–150 jumps of more than 5° per 0.1 s. The correction is now private to the detector (`yaw_corr`, reset on recenter and at the start of each song). The filter's yaw changes only on recenter (T2 regression test). Gesture accuracy is unchanged (211/256 R, 224/273 L). Dropping the correction entirely would have cost 7–8 points (74–75 %).
+  - **Hilts:** `LightSaber._hide()` only retracts the blade, and its Show/Hide animations key `visible`. TV songs now hide each hand node, so no saber or hilt is shown (T3).
+  - **Log lines:** `TV mode: gesture judging ON for '<song>' …` when a song starts, a summary (hits, misses, flicks, flips) when it ends, or `TV mode: OFF (sabers) - <reason>`.
 - **Not yet:**
   - Chains are cut only through their head note.
   - 360°/90° lane rotation maps are judged in screen space, ignoring lane rotation.

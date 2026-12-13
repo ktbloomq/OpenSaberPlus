@@ -88,6 +88,7 @@ func start_map(info: MapInfo, map_difficulty: DifficultyInfo) -> void:
 		tv_play.start()
 	else:
 		tv_play.stop()
+		print("TV mode: OFF (sabers) - ", _tv_mode_off_reason())
 		
 	event_driver.set_background_texture()
 	
@@ -158,9 +159,12 @@ func _transition_game_state(next_state: GameState) -> void:
 	if next_state == gamestate_mapselection:
 		tv_play.stop()
 	gamestate._ready(self)
-	if playing and TvPlay.active:
-		# Gestures, not sabers: hide them and turn their note collisions off.
-		for saber: LightSaber in [left_saber, right_saber]:
+	# Gestures, not sabers: in TV songs the whole saber (hilt too) is hidden and can't hit notes.
+	# Hide the hand node: the saber's own Show/Hide animations key its `visible`.
+	var tv_song := playing and TvPlay.active
+	for saber: LightSaber in [left_saber, right_saber]:
+		(saber.get_parent() as Node3D).visible = not tv_song
+		if tv_song:
 			saber._hide()
 			saber.set_swingcast_enabled(false)
 
@@ -453,6 +457,14 @@ func song_time() -> float:
 	if song_player.playing:
 		t += AudioServer.get_time_since_last_mix() * song_player.pitch_scale
 	return t - Settings.audio_latency_s() * song_player.pitch_scale
+
+
+func _tv_mode_off_reason() -> String:
+	if vr.inVR:
+		return "headset active"
+	if not Settings.input_mode in ["auto", "motion"]:
+		return "input mode is '%s'" % Settings.input_mode
+	return "no motion controller assigned to either hand (F2)"
 
 
 ## TV mode = no headset and the sabers are driven by motion controllers (or forced by the setting).

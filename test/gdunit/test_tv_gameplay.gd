@@ -74,6 +74,7 @@ func test_tv_mode_starts_without_sabers_bombs_or_walls() -> void:
 	assert_bool(TvPlay.active).is_true()
 	assert_bool(game.is_tv_mode()).is_true()
 	assert_array(Map.obstacle_stack).is_empty()
+	assert_bool(game.left_saber.is_visible_in_tree() or game.right_saber.is_visible_in_tree()).override_failure_message("no saber (not even a hilt) in TV songs").is_false()
 	assert_array(Map.bomb_stack).is_empty()
 	assert_int(Highscores.get_rank_key(1) & Constants.DIFFICULTY_TV_GESTURES).is_not_equal(0)
 	# Global audio offset shifts the song clock used for notes and judging.
@@ -141,6 +142,8 @@ func test_keyboard_mode_keeps_sabers() -> void:
 	await runner.simulate_frames(10)
 	var tv_active := TvPlay.active
 	var tv_mode := game.is_tv_mode()
+	var sabers_shown := game.left_saber.is_visible_in_tree() and game.right_saber.is_visible_in_tree()
 	Settings.input_mode = "auto"
 	assert_bool(tv_active).is_false()
 	assert_bool(tv_mode).is_false()
+	assert_bool(sabers_shown).is_true()

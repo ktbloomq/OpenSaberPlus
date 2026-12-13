@@ -1,13 +1,15 @@
 # Wrist-flick detector for one motion controller (docs/TV_MODE_PLAN.md §2.3). GDScript port of
 # tools/flick_lab/flick_lab.py (FlickDetector), which set the baselines on the Joy-Con fixtures.
-# Works on the shared AttitudeFilter of the hand (so recenter and these yaw corrections help both
-# the menu pointer and the gestures).
+# Reads the hand's AttitudeFilter (so recentering helps gestures too) but never writes to it: its
+# yaw self-correction is private (yaw_corr). Writing it into the shared filter swung the visible
+# saber/pointer by up to 180 deg over a song (H4, 13 Dec 2026).
 #   - Flick: |w| rises above ON and falls below OFF, or is split at a |w| valley when the swipe
 #     reverses (fast down/up streams).
 #   - Direction: tip velocity of a saber pointing at the screen, w_world x (0,0,-1) = (-w.y, w.x),
 #     |w|-weighted over the samples at or above half the peak. (+x right, +y up on screen.)
 #   - Yaw self-correction after each mostly-vertical-plane flick: its rotation axis should be
-#     horizontal-right (world X); the mod-180 error is fed back with yaw_gain.
+#     horizontal-right (world X); the mod-180 error is fed back into yaw_corr with yaw_gain.
+#     Reset on recenter and at the start of each song.
 extends RefCounted
 class_name FlickDetector
 
@@ -21,6 +23,8 @@ var valley_frac := 0.7
 ## Detected flicks not yet taken by the game: {t_usec, peak, dir: Vector2, dur_usec}
 var pending: Array[Dictionary] = []
 var total := 0
+## Extra yaw (rad, about world up) applied on top of the filter, for gesture directions only.
+var yaw_corr := 0.0
 
 var _cur: Array = []            # samples [t, m, swipe: Vector2, w: Vector3]
 var _active := false
@@ -29,7 +33,7 @@ var _last_end := -1_000_000_000
 
 ## Feed one distinct sensor sample, after filter.step() has integrated it.
 func feed(t_usec: int, gyro: Vector3, filter: AttitudeFilter) -> void:
-	var w := filter.world_rate(gyro)
+	var w := Quaternion(Vector3.UP, yaw_corr) * filter.world_rate(gyro)
 	var m := (gyro - filter.gyro_bias).length()
 	var s := [t_usec, m, Vector2(-w.y, w.x), w]
 	if not _active:
@@ -98,13 +102,22 @@ func _emit(filter: AttitudeFilter) -> void:
 	if yaw_gain > 0.0 and tot > 0.0 and Vector2(h.x, h.z).length() / tot > min_horizontal:
 		var alpha := atan2(h.z, h.x)
 		var delta := 0.5 * atan2(sin(2.0 * alpha), cos(2.0 * alpha))
-		filter.yaw_offset = wrapf(filter.yaw_offset + delta * yaw_gain, -PI, PI)
+		yaw_corr = wrapf(yaw_corr + delta * yaw_gain, -PI, PI)
 
 
 func take() -> Array[Dictionary]:
 	var out := pending
 	pending = []
 	return out
+
+
+## The judge found this hand's gestures mirrored up/down: turn the gesture frame 180 deg.
+func flip() -> void:
+	yaw_corr = wrapf(yaw_corr + PI, -PI, PI)
+
+
+func reset_yaw() -> void:
+	yaw_corr = 0.0
 
 
 func reset() -> void:

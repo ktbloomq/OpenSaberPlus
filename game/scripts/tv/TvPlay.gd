@@ -59,12 +59,28 @@ func start() -> void:
 	injected.clear()
 	hits = 0
 	misses = 0
+	for m: MotionSaberInput in [game.left_motion, game.right_motion]:
+		if m:
+			m.detector.reset()
+			m.detector.reset_yaw()
+	var n_notes := 0
+	for sw in judge.swings:
+		n_notes += (sw["members"] as Array).size()
+	print("TV mode: gesture judging ON for '%s' - %d swings (%d notes), window -%d/+%d ms, audio delay %d ms (driver %d + offset %d)" % [
+		Map.current_info.song_name, judge.swings.size(), n_notes, judge.early_s * 1000, judge.late_s * 1000,
+		Settings.audio_latency_s() * 1000, AudioServer.get_output_latency() * 1000, Settings.audio_offset_ms])
 	# Bombs and walls need a body; TV v1 leaves them out (plan §2.4).
 	Map.bomb_stack.clear()
 	Map.obstacle_stack.clear()
 
 
 func stop() -> void:
+	if judge != null:
+		print("TV mode: song ended - %d hits, %d misses, %d unjudged; flicks L %d R %d; up/down flips L %d R %d" % [
+			hits, misses, judge.count(FlickJudge.LIVE),
+			game.left_motion.detector.total if game.left_motion else 0,
+			game.right_motion.detector.total if game.right_motion else 0,
+			judge.flips["L"], judge.flips["R"]])
 	active = false
 	judge = null
 
