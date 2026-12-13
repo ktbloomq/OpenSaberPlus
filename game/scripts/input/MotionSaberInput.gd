@@ -18,6 +18,9 @@ var wrist_offset := Vector3(0.22, -0.3, -0.3)
 var hand: String
 var registry: ControllerRegistry
 var filter := AttitudeFilter.new()
+## Gesture detector on the same attitude (docs/TV_MODE_PLAN.md §2.3). Its flicks are taken by
+## TvPlay while a song plays; outside songs they're discarded.
+var detector := FlickDetector.new()
 
 var _device := -1
 var _last_gyro := Vector3.INF
@@ -55,6 +58,7 @@ func sample() -> void:
 	if dev != _device:
 		_device = dev
 		filter = AttitudeFilter.new()
+		detector = FlickDetector.new()
 		_last_sample_usec = -1
 		samples = 0
 	if dev < 0:
@@ -71,8 +75,11 @@ func sample() -> void:
 	_last_accel = a
 	if a.length() < 1.0 and not filter.initialized:
 		return  # no data yet
+	var was_initialized := filter.initialized
 	filter.step(dt, g, a)
 	samples += 1
+	if was_initialized:
+		detector.feed(now, g, filter)
 
 
 func blade_world() -> Vector3:
@@ -156,6 +163,11 @@ func recenter() -> bool:
 			filter.init_from_accel(a)
 			filter.yaw_offset = yaw
 	return filter.recenter(profile().blade_axis)
+
+
+## The judge found this hand's gestures consistently mirrored up/down: yaw is 180 deg off.
+func flip_yaw() -> void:
+	filter.yaw_offset = wrapf(filter.yaw_offset + PI, -PI, PI)
 
 
 func get_thumbstick() -> Vector2:

@@ -4,6 +4,10 @@ class_name Cuttable
 var speed: float
 var beat: float
 var lane_rotation := 0.
+## Set by TvPlay: the gesture judge decides hit/miss, so don't auto-miss at MISS_Z (its late
+## window can outlast the note's flight to MISS_Z on fast maps). A far backstop remains.
+var external_judge := false
+const EXTERNAL_BACKSTOP_Z := 30.0
 
 # used to release the cube once both of it's cut pieces have died off
 # Note: serves no purpose for bombs
@@ -49,7 +53,7 @@ func _physics_process(delta: float) -> void:
 	
 	if rz > -3.0:
 		set_collision_disabled(false)
-	if rz > Constants.MISS_Z:
+	if rz > Constants.MISS_Z and (not external_judge or rz > Constants.MISS_Z + EXTERNAL_BACKSTOP_Z):
 		on_miss()
 
 	# enable collisions when cuttable gets close enough to player

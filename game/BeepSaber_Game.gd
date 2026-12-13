@@ -83,6 +83,11 @@ func start_map(info: MapInfo, map_difficulty: DifficultyInfo) -> void:
 		vr.log_error("Could not read map data from " + info.filepath + "/" + map_difficulty.beatmap_filename)
 	if not Map.load_beatmap(info, map_difficulty, map_data):
 		return
+	# TV mode: gestures are judged against the notes (TvPlay); must run before notes spawn.
+	if is_tv_mode():
+		tv_play.start()
+	else:
+		tv_play.stop()
 		
 	event_driver.set_background_texture()
 	
@@ -150,9 +155,17 @@ func _transition_game_state(next_state: GameState) -> void:
 	var playing := next_state == gamestate_playing
 	left_controller.in_song = playing
 	right_controller.in_song = playing
+	if next_state == gamestate_mapselection:
+		tv_play.stop()
 	gamestate._ready(self)
+	if playing and TvPlay.active:
+		# Gestures, not sabers: hide them and turn their note collisions off.
+		for saber: LightSaber in [left_saber, right_saber]:
+			saber._hide()
+			saber.set_swingcast_enabled(false)
 
 
+@onready var tv_play := TvPlay.new(self)
 var left_motion: MotionSaberInput
 var right_motion: MotionSaberInput
 var controller_setup: ControllerSetup
@@ -217,6 +230,8 @@ func _submit_highscore(player_name: String) -> void:
 		_transition_game_state(gamestate_mapcomplete)
 
 func _check_and_update_saber(controller: SaberInput, saber: LightSaber) -> void:
+	if TvPlay.active and controller.in_song:
+		return  # no sabers in TV songs (and no wall/overlap rumble from hidden ones)
 	# to allow extending/sheething the saber while not playing a song
 	if ((not song_player.playing)
 		and (controller.ax_just_pressed() or controller.by_just_pressed())
@@ -278,6 +293,7 @@ func _ready() -> void:
 	)
 	
 	vr.pose_recentered.connect(recenter)
+	add_child(tv_play)
 	
 	# Input providers, first active wins: XR controllers when OpenXR tracks them; the desktop
 	# simulator (added below when not in VR) registers its own after these.
@@ -427,6 +443,25 @@ func _on_PlayerHead_area_exited(area: Area3D) -> void:
 		
 func get_current_time() -> float:
 	return song_player.get_playback_position()
+
+
+## Song position (stream seconds) of the audio the player is hearing right now: the Godot
+## "sync gameplay with audio" recipe plus the player's own offset. Used for spawning notes (so
+## they reach you on the beat you hear) and for judging gestures. docs/TV_MODE_PLAN.md §2.4.
+func song_time() -> float:
+	var t := song_player.get_playback_position()
+	if song_player.playing:
+		t += AudioServer.get_time_since_last_mix() * song_player.pitch_scale
+	return t - Settings.audio_latency_s() * song_player.pitch_scale
+
+
+## TV mode = no headset and the sabers are driven by motion controllers (or forced by the setting).
+func is_tv_mode() -> bool:
+	if vr.inVR:
+		return false
+	if Settings.input_mode == "motion":
+		return true
+	return (left_motion != null and left_motion.is_active()) or (right_motion != null and right_motion.is_active())
 
 # when the song ended we want to display the current score and
 # the high score

@@ -59,6 +59,9 @@ static func construct_chain(chain_info: ChainInfo, current_beat: float, note_inf
 	while i < chain_info.slice_count:
 		var chain_link := GlobalReferences.link_pool.acquire() as ChainLink
 		chain_link.spawn(chain_info, current_beat, head_pos, tail_pos, mid_pos, i)
+		var tv := GlobalReferences.main_game_scene.tv_play if GlobalReferences.main_game_scene else null
+		if tv and TvPlay.active:
+			tv.on_link_spawned(chain_info, chain_link)
 		i += 1
 
 func spawn(chain_info: ChainInfo, current_beat: float, head_pos: Vector2, tail_pos: Vector2, mid_pos: Vector2, link_index: int) -> void:
@@ -136,6 +139,20 @@ func cut(saber: LightSaber, _cut_speed: Vector3, cut_plane: Plane, _controller: 
 		# release() will be called by Cuttable class when it sees both pieces die
 	else:
 		release()# release now instead of waiting for cut pieces to die off
+
+## TV mode: cut along with its chain head.
+func tv_cut(dir: Vector2) -> void:
+	Scoreboard.chain_link_cut(transform.origin, lane_rotation)
+	var d := Vector3(dir.x, dir.y, 0.0)
+	if d.length() < 1e-6:
+		d = Vector3.DOWN
+	var plane := Plane(d.normalized().cross(Vector3.BACK).normalized(), transform.origin)
+	hide_cube()
+	if Settings.cube_cuts_falloff:
+		_start_cut_pieces(plane)
+	else:
+		release()
+
 
 func on_miss() -> void:
 	Scoreboard.bad_cut(transform.origin, lane_rotation, "miss")

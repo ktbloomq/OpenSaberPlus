@@ -9,7 +9,7 @@
 | Controllers | **Original Switch 1 Joy-Cons**, one per hand, over Bluetooth | The mainline kernel `hid-nintendo` driver (since 5.16) and SDL3's HIDAPI driver both read their IMU. Joy-Con 2 has no mainline gyro support (Linux 7.4 is USB-only and has no IMU), so it's out of scope. |
 | Play model | **Physical wrist flick**: the gyro detects the swing direction, judged against the next note of that hand's colour (Wii-style) | Needs a new judging path. The physics and raycast cut path can't be fed by orientation-only data (CLAUDE.md §3.3). |
 | Engine | **Godot 4.7.2-stable** (18 Aug 2026) | The joypad motion API (`Input.*joy_motion*`, `get_joy_gyroscope`) arrived in 4.7 and is still marked *experimental*. 4.8 shipped on 10 Dec 2026; reconsider it after it has had a patch release. |
-| VR | **Treated as abandoned code** (decided 12 Dec 2026: the user has no headset, so OpenXR can't be tested). TV mode is the main mode. XR code stays in place, still has to compile and boot headless (the existing tests cover that), but gets no hardware checks and no new features. Removing it is considered in Phase 7. | No Quest checks. Refactors may simplify around XR instead of preserving its exact behaviour. |
+| VR | **Dropped (13 Dec 2026).** First treated as abandoned code (12 Dec 2026: no headset to test with). Phase 5 removes VR support outright, because the 3D, pointer-driven menus don't fit gesture play. The deeper code removal is Phase 8. | Refactors no longer keep XR behaviour. Menus are flat 2D screens. |
 | Target box | Linux desktop or HTPC connected to the TV, using the Linux/X11 export preset. Not Android TV. | Android has no joypad gyro in the Godot 4.7 API. |
 
 ## 1. What we verified (12 Dec 2026)
@@ -226,7 +226,122 @@ Agent tests:
 - T3: perfect, wrong-direction and recoil bots on Timelapse Easy.
 H: play Timelapse Easy and one downloaded Normal or Hard map on the TV. Report whether misses felt fair, and record any session that felt wrong, using the probe's in-game record flag.
 
-### Phase 5: TV presentation and latency
+**Built (tv/p4-gestures).** In TV mode the sabers are gone from gameplay. Notes are cut by wrist gestures, and each gesture goes to the next notes of its hand's colour.
+- **When TV mode is on:** a song starts with no headset while a motion controller drives a hand, or with input mode "motion". `TvPlay.active` is set for that song.
+- **What changes in a TV song:**
+  - Sabers are hidden and their collisions turned off.
+  - Bombs and walls are removed.
+  - The notes each hand would cut next are drawn 1.2× bigger ("targeted").
+  - Notes are no longer auto-missed when they fly past MISS_Z. The judge decides hits and misses, with a far backstop.
+- `game/scripts/input/FlickDetector.gd`: the flick_lab detector, ported. It runs on the hand's shared AttitudeFilter, so recentering helps gestures too.
+- `game/scripts/tv/FlickJudge.gd`: the judge rules from §2.4, kept pure. Swing grouping and the centremost note come from flick_lab. When the judge decides a hand is upside down, `on_flip` rotates that controller's yaw by 180°.
+- `game/scripts/tv/TvPlay.gd` connects it all:
+  - It converts flick timestamps to song time.
+  - Hits cut every note of the swing plus any chain links of its head. Cut pieces fly along the gesture direction, and the matching controller rumbles.
+  - Score = timing (1.0 within ±50 ms, falling to 0.2 at ±300 ms) + angle + a fixed distance part, plus up to 100 % strength bonus (peak 6 to 16 rad/s).
+  - Misses are declared 0.25 s after a window closes, because detection finishes only once the wrist slows down.
+- **Global audio delay:**
+  - `BeepSaber_Game.song_time()` = playback position + time since last mix − (`AudioServer.get_output_latency()` + `Settings.audio_offset_ms`). It drives note spawning in **all** modes and gesture judging.
+  - The latency reported by the driver follows the output device: Bluetooth earbuds measured 0.24 s and a wired headset 0.05 s.
+  - The offset is in Settings ("Audio delay offset (ms)"). The calibration screen is Phase 6.
+- **Highscores:** the `DIFFICULTY_TV_GESTURES` bit (0x4000000) is added, and the bombs bit is never set in TV mode. CLAUDE.md finding #2 is fixed: `HANDEDNESS_IGNORE` now has both handedness bits, so it no longer equals `FORCE_RIGHT`.
+- **Fix to an existing bug:** `Utils.custom_thread_call/wait` now take a lock around their bookkeeping. Map loading starts threads from several threads at once, and the unlocked array occasionally returned null, so a map failed to load (about 1 in 3 full test runs).
+- **Tests:**
+  - T1 detector (6): directions, peak, threshold, stream split, yaw feedback.
+  - T1 judge (12): window, wind-up, recoil, expiry, hands/any-hand, dots, ±45°, stack centremost, slider middle, opposite directions, flip, left/right not mirrored.
+  - T2 GDScript on the fixtures:
+    - singles 39/40 L, 39/40 R, 38/40 R (earlier session);
+    - streams 30/32 L, 27/32 R;
+    - local song 211/256 R (82 %) and 224/273 L (82 %), the same as flick_lab or better;
+    - no false flicks at rest.
+  - T3 bots on Timelapse Easy (20 s, 17 swings), plus checks that the audio offset shifts song time and that upcoming notes are highlighted:
+    - perfect bot: 17/17, no misses;
+    - 90°-off bot: 0 hits;
+    - fully mirrored bot: recovered by flips;
+    - wind-up + 200 ms late + recoil bot: 17/17, no misses.
+- **Startup fix (after H4):** the game started with the menu and results panel together, and the sabers frozen. Launching the project without the editor doesn't refresh Godot's `class_name` cache, so the scripts that use the new Phase 4 classes (`Scoreboard`, `HighscoreTable`, the main game script) failed to compile. `run-tv.sh` now re-imports when any script or scene is newer than `.godot/global_script_class_cache.cfg`. Reproduced by removing the classes from the cache: launching directly fails, and `run-tv.sh` re-imports once and then starts cleanly. A boot test for this comes in Phase 5.
+- **Not yet:**
+  - Chains are cut only through their head note.
+  - 360°/90° lane rotation maps are judged in screen space, ignoring lane rotation.
+  - Phase 6 stretch: bombs, walls, and judging each note of a multi-note swing.
+
+### Phase 5: Flat, controller-navigable menus (VR dropped)
+
+**Why.** Each menu today is a 2D panel drawn onto a quad in the 3D scene and clicked with a saber laser pointer. Joy-Cons only give orientation, and gameplay no longer uses sabers (Phase 4), so the pointer and the visible saber hilts don't fit. The H4 screenshot (13 Dec 2026) showed the hilts frozen in their default pose, plus the results panel's placeholder text in front of the menu. That was a separate bug, a stale class cache (fixed in `run-tv.sh`, see Phase 4). The new menus are flat 2D screens like Beat Saber's menus, simplified, and driven entirely by the controller.
+
+**Decisions (13 Dec 2026)**
+- **VR support is dropped in this phase.** The 3D canvases, UI raycasts, VR keyboards, VR sliders and the in-world results/pause panels are deleted, and OpenXR is no longer started (`xr/openxr/enabled=false`). Removing the remaining XR code is Phase 8.
+- **Holding:** one Joy-Con **vertical**, as during play. Either hand can navigate.
+  - Stick: move focus, auto-repeating after 0.4 s, then every 0.08 s.
+  - **A** confirms and **B** goes back. On the left Joy-Con, which has no A or B, the d-pad buttons in the same positions do it: **→ confirms** and **↓ goes back**.
+  - **−/+** pauses during a song; that is unchanged.
+  - Keyboard arrows/Enter/Esc and the mouse also work.
+- **Text entry** (song search, BeatSaver search, highscore name) uses the **physical keyboard** for now. A controller keyboard can come later.
+- **Look:** simplified Beat Saber, with the current colours and fonts. 1080p-first, and it must also fit 960×540.
+- **No sabers in menus.** Hilts and pointer lasers are hidden whenever no song is playing.
+
+**Screens.** A top tab bar (Songs · Download · Settings) is reachable by pushing the stick up from any screen.
+1. **Songs**, in three columns.
+   - Left: a **highscores side panel** for the selected song and difficulty, using the TV-gestures table (Phase 4).
+   - Centre: the playlist tabs, a search field (typing anywhere on this screen goes there) and the song list.
+   - Right: the details. Cover, title, artist, mapper, BPM and length, then the **difficulty tabs**, a compact modifiers row (Health, Speed, Arrows off, Handedness), Favourite, and a large **Play** button. Delete sits behind a confirm dialog.
+   - Moving through the list plays the song preview, as it does now.
+2. **Download** (BeatSaver), the second side screen.
+   - Search field (keyboard) and sort tabs (Latest, Rating, Plays).
+   - A results list with a cover, title, mapper, difficulties and rating.
+   - A **Download** button with progress. Afterwards the song appears in Songs with nothing to refresh by hand.
+   - BeatSage and YouTube auto-mapping are **left out of the new menus** (their code stays until Phase 8). The LAN upload URL is shown as a footer line.
+3. **Settings:** a single scrolling, grouped list (Gameplay, Audio including the audio delay offset, Visuals, Controllers…, Recenter, Licenses).
+   - Settings only the sabers used (claws, saber size/thickness) are hidden.
+   - The Controllers… entry opens the existing setup screen, restyled.
+4. **Pause** overlay: Resume, Restart and Menu. Resume runs a 2D 3-2-1 countdown.
+5. **Results:** grade, percent, score, record, hits and misses, and full-combo and new-record badges. Then Retry or Continue.
+   - On a new highscore, a name field (physical keyboard, pre-filled with the last name used) and recent-name chips appear before Continue.
+   - The screen is only ever shown by the game state, with real values (regression test).
+
+**Structure**
+- `game/ui/flat/`:
+  - `FlatUI.tscn` is a CanvasLayer holding a `ScreenStack` (push/pop, restores the last focus on back).
+  - One scene per screen.
+  - A shared `Theme`.
+  - `MenuNav` turns the stick and button roles from `Controllers` into `ui_*` actions with auto-repeat.
+- Non-UI logic moves out of the old panels into testable classes:
+  - `SongLibrary`: playlists, sorting, favourites, search filter, delete (now in `BeepSaberMainMenu.gd`).
+  - `BeatSaverClient`: query, parse, download and unzip (now in `BeatSaverPanel.gd`).
+- Game states call `ui.show(screen)` instead of toggling about a dozen 3D canvases. The HUD (score, multiplier, percent) stays in the 3D world until Phase 6 adds the TV HUD.
+
+**PRs**
+- **5a:** framework, `MenuNav`, Songs with the highscores panel, pause, results and name entry; remove the 3D menus and VR start-up.
+- **5b:** Download, Settings, licenses and restyling the controller setup screen; delete the old panel scenes.
+
+**Agent tests**
+- **T1**
+  - `SongLibrary` on bundled and fixture maps: sorting, playlists, favourites, the search filter.
+  - `BeatSaverClient` against recorded API JSON and a small zip, with no network.
+  - `MenuNav` repeat timing and the left Joy-Con d-pad mapping.
+- **T3**, driven only by simulated Joy-Con stick and button events:
+  - boot, then Songs with the first song focused;
+  - move to the second song, switch difficulty and press Play, and the song starts;
+  - − pauses, then Resume and the countdown;
+  - end the song, the results show real values, then Continue;
+  - set a new highscore and enter a name with key events;
+  - open Download with a stubbed client, search, download, and the song appears in Songs;
+  - toggle a setting.
+- **Every screen:**
+  - all visible controls can be reached by walking the focus graph with ui_up/down/left/right from the default focus;
+  - every control lies inside both 960×540 and 1920×1080;
+  - Back always leads back to Songs.
+- **Boot guard** in `test/run_tests.sh`. Start the game headless for 120 frames and fail on any `SCRIPT ERROR`. A second run does the same against a deliberately stale class cache through `run-tv.sh`. Today's startup bug was in neither check.
+
+**H5 (user, Joy-Cons only, keyboard only for typing):**
+1. Browse, search, switch playlist and difficulty, and play.
+2. Pause and resume.
+3. Results and name entry.
+4. Download a song from BeatSaver and play it.
+5. Change a setting.
+6. Re-run the controller setup.
+
+### Phase 6: TV presentation and latency
 - `TVCamera` (third-person framing, like SpectatorWindow) and a CanvasLayer HUD.
 - Latency calibration screen for `Settings.audio_latency_ms` (§2.4): flick or press to a metronome and store the median offset for the current audio output. Results screens offer the session's measured offset. Tell the user to enable the TV's Game Mode.
 - Sensitivity and threshold settings, left-handed swap, battery and low-signal warnings if SDL exposes them.
@@ -234,15 +349,15 @@ H: play Timelapse Easy and one downloaded Normal or Hard map on the TV. Report w
 Agent tests: T3 with a non-zero offset (the bot is delayed by the offset and must still get 0 misses), headless Linux export (`--export-release "Linux/X11"`), and optional T4 screenshots.
 H: a full session on the TV, menu to results, without touching the keyboard.
 
-### Phase 6: Stretch goals
+### Phase 7: Stretch goals
 - Lane-aware pointing: use the pivot pose to pick a lane, which brings back bombs.
 - Lean and duck walls on the left stick.
 - A per-direction sensitivity editor.
 - Multi-block swings: judge every note of a stack, slider or curved swing, instead of only the centremost one (§2.4).
 - Re-evaluate Godot 4.8 or 4.8.1. Phase 0 fact #3 (one sample per frame) may change; a per-sample event API would improve the detector.
 
-### Phase 7: XR decision
-- Decide whether to delete the OpenXR/Quest code paths (`XRSaberInput`, the OQ_Toolkit XR parts, `MixedReality`, the vendors plugin setup, the Quest export preset) or keep them dormant. Removing them shrinks the codebase and the input abstraction.
+### Phase 8: Remove the remaining XR code
+- Phase 5 drops VR support and its menus. What's left is to delete the rest of the OpenXR/Quest paths: `XRSaberInput`, the OQ_Toolkit XR parts and the `vr` autoload, `MixedReality`, the vendors plugin setup, and the Quest export preset. This shrinks the codebase and the input abstraction.
 
 ## 5. Risks
 
@@ -253,5 +368,5 @@ H: a full session on the TV, menu to results, without touching the keyboard.
 | Recoils cause wrong-direction cuts in fast streams | Medium | The judge waits for a matching flick before penalising (§2.4), and the T2/T3 recoil tests cover it |
 | TV, HDMI and Bluetooth latency of 50–150 ms | High | Calibration offset (Phase 5); timing is judged at the peak time |
 | Sample loss at low frame rates | Low–medium | Accumulated-direction detector, and physics/main loop held at ≥60 Hz in TV mode |
-| XR code rots unnoticed | Accepted | XR is abandoned (§0). Headless boot tests keep it compiling until Phase 7 decides on removal |
+| Leftover XR code rots | Accepted | VR dropped in Phase 5. The remaining code is deleted in Phase 8, and boot tests keep it compiling until then |
 | Players hitting the TV or people nearby | Real | Tell players to wear the wrist straps; show a "clear space" notice on first launch |

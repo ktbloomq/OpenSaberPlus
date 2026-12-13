@@ -359,6 +359,23 @@ func _add_controller_settings() -> void:
 	row.add_child(mode)
 	vbox.add_child(row)
 	vbox.move_child(row, after + 1)
+	var lat_row := HBoxContainer.new()
+	lat_row.name = "audio_offset_row"
+	var lat_label := Label.new()
+	lat_label.text = "Audio delay offset (ms)"
+	lat_label.tooltip_text = "Added to the delay the audio driver reports. Raise it if notes feel early, lower it if they feel late."
+	lat_row.add_child(lat_label)
+	var lat := SpinBox.new()
+	lat.name = "audio_offset_ms"
+	lat.min_value = -500
+	lat.max_value = 1000
+	lat.step = 5
+	lat.value = Settings.audio_offset_ms
+	lat.value_changed.connect(func(v: float) -> void:
+		Settings.audio_offset_ms = int(v))
+	lat_row.add_child(lat)
+	vbox.add_child(lat_row)
+	vbox.move_child(lat_row, after + 2)
 
 
 var _input_mode_option: OptionButton

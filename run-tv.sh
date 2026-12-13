@@ -23,4 +23,15 @@ if [[ -z "$GODOT_BIN" ]]; then
 	echo "No exported build next to this script and no Godot found; set GODOT=/path/to/godot-4.7" >&2
 	exit 1
 fi
+# Running the project without the editor does not refresh Godot's class_name cache
+# (.godot/global_script_class_cache.cfg). After a pull that adds classes, scripts that use them
+# fail to compile, and startup half-runs: menu and results panel together, sabers frozen.
+# Re-import whenever a script or scene is newer than the cache.
+CACHE="$DIR/.godot/global_script_class_cache.cfg"
+if [[ ! -f "$CACHE" ]] || [[ -n "$(find "$DIR/game" "$DIR/OQ_Toolkit" "$DIR/project.godot" \
+		\( -name '*.gd' -o -name '*.tscn' -o -name '*.tres' -o -name project.godot \) -newer "$CACHE" -print -quit)" ]]; then
+	echo "Scripts changed since the last import; updating Godot's caches (one-time, ~30 s)..." >&2
+	"$GODOT_BIN" --headless --path "$DIR" --import >/dev/null 2>&1 || true
+	touch "$CACHE"
+fi
 exec "$GODOT_BIN" --path "$DIR" "$@"

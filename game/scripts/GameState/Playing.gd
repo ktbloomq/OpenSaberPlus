@@ -62,7 +62,7 @@ func _process_map(game: BeepSaber_Game) -> void:
 	if (Map.current_info == null):
 		return
 	
-	var current_beat := game.song_player.get_playback_position() * Map.current_info.beats_per_minute * 0.016666666666666667
+	var current_beat := game.song_time() * Map.current_info.beats_per_minute * 0.016666666666666667
 	var look_ahead := current_beat + BEATS_AHEAD
 	
 	# chains connect to a regular colornote and modify it, so we have to keep
@@ -77,6 +77,8 @@ func _process_map(game: BeepSaber_Game) -> void:
 		var note := GlobalReferences.cube_pool.acquire() as BeepCube
 		var note_info := Map.note_stack.pop_back() as ColorNoteInfo
 		note.spawn(note_info, current_beat)
+		if TvPlay.active:
+			game.tv_play.on_note_spawned(note_info, note)
 		note_info_refs.append(note_info)
 		cube_refs.append(note)
 	

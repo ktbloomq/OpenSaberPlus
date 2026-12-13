@@ -115,6 +115,18 @@ var input_mode: String:
 	set(value):
 		input_mode = value if value in INPUT_MODES else "auto"
 		set_and_emit(&"input_mode", input_mode)
+## Extra audio delay in ms on top of what the audio driver reports (AudioServer output latency),
+## for every mode. Positive = notes and judging shift later. Measured per player/setup.
+var audio_offset_ms: int:
+	set(value):
+		audio_offset_ms = clampi(value, -500, 1000)
+		set_and_emit(&"audio_offset_ms", audio_offset_ms)
+
+## Total delay between mixing and hearing, in seconds. The driver part follows the current
+## output device (Bluetooth earbuds report ~0.24 s, a wired headset ~0.05 s on the test PC).
+func audio_latency_s() -> float:
+	return AudioServer.get_output_latency() + audio_offset_ms / 1000.0
+
 var left_handed: bool:
 	set(value):
 		left_handed = value
@@ -245,6 +257,7 @@ var default_values = {
 	explain = false,
 	left_handed = false,
 	input_mode = "auto",
+	audio_offset_ms = 0,
 	not_music_dl = false,
 	swing_scoring = true,
 	bombs_enabled = true,
