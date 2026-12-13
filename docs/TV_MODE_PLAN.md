@@ -264,6 +264,17 @@ H: play Timelapse Easy and one downloaded Normal or Hard map on the TV. Report w
   - **Saber yaw:** `FlickDetector` wrote its yaw self-correction, and the judge's up/down flips, into the hand's shared `AttitudeFilter`. Replaying the song recording, that turned the visible saber by up to 180°, with 130–150 jumps of more than 5° per 0.1 s. The correction is now private to the detector (`yaw_corr`, reset on recenter and at the start of each song). The filter's yaw changes only on recenter (T2 regression test). Gesture accuracy is unchanged (211/256 R, 224/273 L). Dropping the correction entirely would have cost 7–8 points (74–75 %).
   - **Hilts:** `LightSaber._hide()` only retracts the blade, and its Show/Hide animations key `visible`. TV songs now hide each hand node, so no saber or hilt is shown (T3).
   - **Log lines:** `TV mode: gesture judging ON for '<song>' …` when a song starts, a summary (hits, misses, flicks, flips) when it ends, or `TV mode: OFF (sabers) - <reason>`.
+- **H4 feedback, third run (13 Dec 2026). NEXT SESSION STARTS HERE.**
+  - Gestures work decently when the slash is exactly on time, but badly when it's off-beat, **especially early**.
+  - In the user's words: "when you slash early, it either waits for the note to arrive, then vibrates and slashes, or it doesn't slash at all. You should be able to slash early, and it will register immediately. The current implementation feels disconnected because of the delay between swinging, and the slash being registered."
+  - **Goal:** the cut, its feedback (pieces and rumble) and the score happen at the moment of the swing, not when the note arrives. An early slash still counts, for fewer points.
+  - **Suspected causes, to verify first:**
+    1. **Late emission.** `FlickDetector` reports a flick only when |ω| falls below `off_threshold` (3 rad/s), at the end of the movement, not at its peak. A follow-through or slow return keeps |ω| above 3 and delays the cut, sometimes until the note arrives. Measure emit time minus peak time on the fixtures and the song recording.
+    2. **Early window too small.** A flick more than 300 ms before the note has no candidate and is dropped silently ("doesn't slash at all"). Consider a larger early window for the *next* unjudged swing of that hand (e.g. up to 1 beat or about 600 ms, scored lower), and whether a stray motion may then cut a note too early.
+    3. **Feedback only on a judged hit.** Rumble and cut pieces only follow a judged hit. Consider instant feedback for any detected flick (a light buzz) plus the cut when it matches.
+  - **Fix direction:** commit a flick as soon as its peak is known and its direction is stable (e.g. |ω| has dropped about 30 % below the peak, or a fixed 40–60 ms after the peak), not when the motion ends. Judge it at once, and cut a target that is not spawned yet as soon as it appears.
+  - **Gates:** keep T2 at its current level (singles ≥95 %, streams ≥80 %, song ≥78 %). Add a T2 metric for swing-to-cut latency (target: median under 60 ms after the peak), and a T3 bot that slashes 250 ms and 450 ms early, then asserts that the cut happens within a frame of the flick.
+  - Phase 5 (flat menus) waits until this is fixed and checked on the TV.
 - **Not yet:**
   - Chains are cut only through their head note.
   - 360°/90° lane rotation maps are judged in screen space, ignoring lane rotation.
