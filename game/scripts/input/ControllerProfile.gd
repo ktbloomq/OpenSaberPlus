@@ -4,11 +4,12 @@
 # Button roles map to input specs: "b<n>" = joypad button n, "a<n>" = axis n above 0.5.
 #   select   - click in menus (the laser trigger)
 #   pause    - the ONLY role active while a song plays (user rule: one button per controller, +/-)
-#   recenter - hold 0.5 s while pointing at the screen
+#   recenter      - press while pointing at the screen (Joy-Con: Home on R, Capture on L)
+#   recenter_hold - hold 0.5 s while pointing at the screen (stick click)
 extends RefCounted
 class_name ControllerProfile
 
-const ROLES: PackedStringArray = ["select", "pause", "recenter"]
+const ROLES: PackedStringArray = ["select", "pause", "recenter", "recenter_hold"]
 
 var key := ""
 var name := ""
@@ -28,26 +29,28 @@ static func make_key(guid: String, serial: String) -> String:
 
 
 ## Built-in defaults. Joy-Con values come from test/fixtures/joycon/README.md (SDL vertical mode):
-## ZL/ZR are axes 4/5, -/+ are buttons 4/6, stick clicks 7/8. Ready stance on hardware (SDL
-## accelerometer points up at rest): left device +X up, right -X up, so those are the blade axes.
+## ZL/ZR are axes 4/5, -/+ are buttons 4/6, stick clicks 7/8, Capture 15, Home 5.
+## Blade axis: in the "ready stance" recordings the player pointed the sabers at the screen; the
+## device Z axis was level (|z| < 0.02 g) with the rail side up (L -X, R +X up). SDL uses the
+## PlayStation frame, where -Z is the far end of the controller, i.e. the Joy-Con's top
+## (shoulder-button end). So the blade is -Z for both Joy-Cons; the recorded slashes confirm it
+## (flick_lab docstring, item 2).
 static func default_for(device_info: Dictionary) -> ControllerProfile:
 	var p := ControllerProfile.new()
 	p.key = make_key(str(device_info.get("guid", "")), str(device_info.get("serial", "")))
 	p.name = str(device_info.get("name", ""))
 	var hint := hand_hint_of(device_info)
 	p.hand_hint = hint
+	p.blade_axis = Vector3.FORWARD
 	if is_nintendo(device_info) and hint == "L":
-		p.blade_axis = Vector3.RIGHT
-		p.roles = {"select": ["a4"], "pause": ["b4"], "recenter": ["b7"]}
+		p.roles = {"select": ["a4"], "pause": ["b4"], "recenter": ["b15"], "recenter_hold": ["b7"]}
 		p.stick = Vector2i(0, 1)
 	elif is_nintendo(device_info) and hint == "R":
-		p.blade_axis = Vector3.LEFT
-		p.roles = {"select": ["a5"], "pause": ["b6"], "recenter": ["b8"]}
+		p.roles = {"select": ["a5"], "pause": ["b6"], "recenter": ["b5"], "recenter_hold": ["b8"]}
 		p.stick = Vector2i(2, 3)
 	else:
 		# Any SDL-standard gamepad with motion, held like a remote (SDL -Z = away from the player).
-		p.blade_axis = Vector3.FORWARD
-		p.roles = {"select": ["b0", "a5"], "pause": ["b6"], "recenter": ["b8"]}
+		p.roles = {"select": ["b0", "a5"], "pause": ["b6"], "recenter": ["b5"], "recenter_hold": ["b8"]}
 		p.stick = Vector2i(0, 1)
 	return p
 

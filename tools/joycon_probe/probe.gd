@@ -233,7 +233,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				"Lay BOTH Joy-Cons flat on the table and let go.\nWait for the start beep. They must not move until the end chime.")
 		KEY_2:
 			_start_hold("ready_stance", GRIP_SECONDS, "Ready stance",
-				"Hold BOTH Joy-Cons like sword hilts: upright, centred in front of you,\npointing at the screen, ready to slash. Keep still until the end chime.")
+				"Point BOTH Joy-Cons at the screen like sabers (top end forward),\ncentred in front of you, ready to slash. Keep still until the end chime.")
 		KEY_3:
 			_start_flicks("L")
 		KEY_4:
@@ -621,7 +621,7 @@ func _check(cond: bool, what: String) -> bool:
 const SESSIONS := [
 	[KEY_C, "C", "Calibrate (3 s)", "Lay both Joy-Cons flat on the table and let go."],
 	[KEY_1, "1", "Rest: lying on the table (60 s)", "Both Joy-Cons flat on the table, untouched. Measures sensor drift."],
-	[KEY_2, "2", "Ready stance: held still (10 s)", "Hold both like sword hilts, upright and centred, pointing at the screen, ready to slash."],
+	[KEY_2, "2", "Ready stance: held still (10 s)", "Point both at the screen like sabers (top end forward), centred, ready to slash."],
 	[KEY_3, "3", "Single slashes, LEFT hand (~75 s)", "40 slashes, 8 directions. Each: low, low, HIGH = slash. A chime means a new direction."],
 	[KEY_4, "4", "Single slashes, RIGHT hand (~75 s)", "Same, right hand."],
 	[KEY_5, "5", "Down-up streams, LEFT hand (~25 s)", "Slash down, up, down... on every high beep. 2 per second, then 4 per second."],

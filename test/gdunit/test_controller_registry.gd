@@ -103,8 +103,11 @@ func test_profile_round_trip() -> void:
 func test_joycon_default_profiles_match_hardware_map() -> void:
 	src.connect_device(0, FakeJoypadSource.joycon("L", "l1"))
 	src.connect_device(1, FakeJoypadSource.joycon("R", "r1"))
-	assert_vector(reg.profile_of(0).blade_axis).is_equal(Vector3.RIGHT)  # left Joy-Con: +X up when upright
-	assert_vector(reg.profile_of(1).blade_axis).is_equal(Vector3.LEFT)   # right Joy-Con: -X up
+	# Both Joy-Cons point their top (SDL -Z) at the screen.
+	assert_vector(reg.profile_of(0).blade_axis).is_equal(Vector3.FORWARD)
+	assert_vector(reg.profile_of(1).blade_axis).is_equal(Vector3.FORWARD)
+	assert_array(reg.profile_of(0).specs("recenter")).is_equal(["b15"])  # Capture
+	assert_array(reg.profile_of(1).specs("recenter")).is_equal(["b5"])   # Home
 	assert_array(reg.profile_of(0).specs("pause")).is_equal(["b4"])   # minus
 	assert_array(reg.profile_of(1).specs("pause")).is_equal(["b6"])   # plus
 	assert_array(reg.profile_of(0).specs("select")).is_equal(["a4"])  # ZL
@@ -118,13 +121,15 @@ func test_merged_joycons_flagged() -> void:
 	assert_int(reg.device_for_hand("L")).is_equal(-1)
 
 
-func test_version_1_config_drops_inverted_blade_axes() -> void:
+func test_old_config_drops_wrong_blade_axes_and_roles() -> void:
 	src.connect_device(0, FakeJoypadSource.joycon("L", "l1"))
 	var cfg := ConfigFile.new()
 	cfg.set_value("assignment", "L", "")
 	cfg.set_value("device:" + reg.key_of(0), "blade_axis", Vector3.LEFT)  # v1 default for L
+	cfg.set_value("device:" + reg.key_of(0), "roles", {"select": ["a4"], "pause": ["b4"], "recenter": ["b7"]})
 	cfg.set_value("device:" + reg.key_of(0), "gyro_calibration", {"gyroscope_offset": Vector3(0.1, 0, 0)})
 	cfg.save(cfg_path)
 	var reg2 := _new_registry()
-	assert_vector(reg2.profile_of(0).blade_axis).is_equal(Vector3.RIGHT)
+	assert_vector(reg2.profile_of(0).blade_axis).is_equal(Vector3.FORWARD)
+	assert_array(reg2.profile_of(0).specs("recenter")).is_equal(["b15"])
 	assert_dict(reg2.profile_of(0).gyro_calibration).contains_keys(["gyroscope_offset"])

@@ -72,11 +72,15 @@ func test_in_song_only_pause_is_reported() -> void:
 	assert_bool(hand.pause_just_pressed()).is_true()
 
 
-func test_recenter_after_half_second_hold() -> void:
-	# Right Joy-Con blade = device -X. With q = identity the blade points world -X (left).
-	motion.filter.init_from_accel(Vector3(0, 9.81, 0))
-	motion.filter.q = Quaternion.IDENTITY
+func _point_left() -> void:
+	# Joy-Con blade = device -Z. Turn the device 90 deg about vertical: the blade points world -X.
+	motion.filter.init_from_accel(Vector3(0, -9.81, 0))
+	motion.filter.q = Quaternion(Vector3.UP, PI / 2)
 	assert_vector(motion.blade_world()).is_equal_approx(Vector3.LEFT, Vector3.ONE * 1e-3)
+
+
+func test_recenter_after_half_second_stick_hold() -> void:
+	_point_left()
 	src.set_button(1, JOY_BUTTON_RIGHT_STICK, true)
 	_tick(10_000)   # hold starts
 	_tick(200_000)  # 0.2 s: not yet
@@ -88,16 +92,66 @@ func test_recenter_after_half_second_hold() -> void:
 	assert_int(src.vibrations.size()).is_equal(1)
 
 
+func test_home_press_recenters_immediately() -> void:
+	_point_left()
+	src.set_button(1, JOY_BUTTON_GUIDE, true)  # Home on the right Joy-Con
+	_tick()
+	assert_vector(motion.blade_world()).is_equal_approx(Vector3.FORWARD, Vector3.ONE * 1e-3)
+	assert_int(src.vibrations.size()).is_equal(1)
+
+
+func test_capture_recenters_the_left_hand() -> void:
+	var left_hand: SaberInput = auto_free(SaberInput.new())
+	add_child(left_hand)
+	left_hand.set_physics_process(false)
+	left_hand.set_process(false)
+	var lm := MotionSaberInput.new("L", reg)
+	left_hand.add_provider(lm)
+	left_hand.tick(0.01)
+	lm.filter.q = Quaternion(Vector3.UP, -PI / 2)  # blade points right
+	src.set_button(0, JOY_BUTTON_MISC1, true)  # Capture
+	left_hand.tick(0.01)
+	assert_vector(lm.blade_world()).is_equal_approx(Vector3.FORWARD, Vector3.ONE * 1e-3)
+
+
+func test_recenter_refused_when_pointing_up_buzzes_twice() -> void:
+	src.accels[1] = Vector3(0, 0, 9.81)  # top (-Z) pointing at the ceiling; Godot accel points down
+	_tick()
+	motion.filter.init_from_accel(src.accels[1])
+	assert_float(motion.blade_world().y).is_greater(0.99)
+	src.set_button(1, JOY_BUTTON_GUIDE, true)
+	_tick()
+	await await_millis(250)
+	assert_int(src.vibrations.size()).is_equal(2)
+	assert_float(float(src.vibrations[0][1])).is_less(0.3)
+
+
 func test_roll_about_the_blade_does_not_move_the_laser() -> void:
 	# The user's report: rolling the controller moved the saber up and down. Roll = rotation about
-	# the blade axis; the saber/laser direction must not change.
+	# the blade axis (device -Z); the saber/laser direction must not change.
+	var saber := Basis.from_euler(Vector3(deg_to_rad(-48.297), 0, 0)) * Vector3.UP
+	var blade := Vector3.FORWARD
+	motion.filter.initialized = true
+	motion.filter.q = Quaternion(Vector3.UP, 0.4) * Quaternion(Vector3.RIGHT, 0.2)
+	var before := Basis(motion.filter.world_q() * AttitudeFilter.hand_to_device(blade, saber)) * saber
+	motion.filter.q = motion.filter.q * Quaternion(blade, 1.2)  # roll 69 deg about the blade
+	var after := Basis(motion.filter.world_q() * AttitudeFilter.hand_to_device(blade, saber)) * saber
+	assert_vector(after).is_equal_approx(before, Vector3.ONE * 1e-4)
+
+
+func test_pitch_and_yaw_move_the_laser_the_right_way() -> void:
 	var saber := Basis.from_euler(Vector3(deg_to_rad(-48.297), 0, 0)) * Vector3.UP
 	motion.filter.initialized = true
-	motion.filter.q = Quaternion(Vector3.UP, PI / 2)  # blade (-X) -> world -Z... after yaw
-	var before := Basis(motion.filter.world_q() * AttitudeFilter.hand_to_device(Vector3.LEFT, saber)) * saber
-	motion.filter.q = motion.filter.q * Quaternion(Vector3.LEFT, 1.2)  # roll 69 deg about the blade
-	var after := Basis(motion.filter.world_q() * AttitudeFilter.hand_to_device(Vector3.LEFT, saber)) * saber
-	assert_vector(after).is_equal_approx(before, Vector3.ONE * 1e-4)
+	motion.filter.q = Quaternion.IDENTITY
+	var aim := func() -> Vector3:
+		return Basis(motion.filter.world_q() * AttitudeFilter.hand_to_device(Vector3.FORWARD, saber)) * saber
+	assert_vector(aim.call() as Vector3).is_equal_approx(Vector3.FORWARD, Vector3.ONE * 1e-4)
+	# Tip up: rotate about device +X (the side axis) by +30 deg -> the far end rises.
+	motion.filter.q = Quaternion(Vector3.RIGHT, deg_to_rad(30))
+	assert_float((aim.call() as Vector3).y).is_greater(0.4)
+	# Turn left: rotate about vertical by +30 deg -> the laser moves to -X.
+	motion.filter.q = Quaternion(Vector3.UP, deg_to_rad(30))
+	assert_float((aim.call() as Vector3).x).is_less(-0.4)
 
 
 func test_rumble_goes_to_the_assigned_device() -> void:
@@ -111,9 +165,9 @@ func test_pose_follows_attitude_and_sits_right_of_camera() -> void:
 	motion.filter.q = Quaternion.IDENTITY
 	motion.filter.initialized = true
 	_tick()
-	# Blade (-X device) -> world -X; the hand's pointing axis (no saber child: -Z) must point there.
+	# Blade (-Z device) -> world -Z; the hand's pointing axis (no saber child: -Z) must point there.
 	var fwd := hand.global_transform.basis * hand.pointing_axis()
-	assert_vector(fwd).is_equal_approx(Vector3.LEFT, Vector3.ONE * 1e-3)
+	assert_vector(fwd).is_equal_approx(Vector3.FORWARD, Vector3.ONE * 1e-3)
 	assert_float(hand.global_transform.origin.x).is_greater(0.0)
 
 

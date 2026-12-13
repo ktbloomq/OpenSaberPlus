@@ -23,7 +23,7 @@ var _rates: Dictionary = {}
 var _capture_hand := ""          # "L"/"R" while waiting for a button press
 var done_button: Button
 
-const HELP := "Close: Done, Esc, F2, or − / + on a Joy-Con.   Aim: point the controllers at the screen and use Recenter, or hold a stick in for half a second (R on the keyboard also recenters). ZL/ZR click in menus; − / + pause in songs."
+const HELP := "Close: Done, Esc, F2, or − / + on a Joy-Con.   Recenter: point a Joy-Con at the screen and press Home (right) or Capture (left), or hold its stick in for half a second. One buzz = done, two short buzzes = point it more at the screen. ZL/ZR click in menus; − / + pause in songs."
 var _busy := false
 
 
@@ -113,7 +113,7 @@ func _build() -> void:
 	_add_button(grid, "Assign right…", func() -> void: _start_capture("R"))
 	_add_button(grid, "Swap hands", func() -> void: registry.swap_hands())
 	_add_button(grid, "Calibrate gyro…", _calibrate_gyro)
-	_add_button(grid, "Capture grip…", _capture_grip)
+	_add_button(grid, "Calibrate aim…", _calibrate_aim)
 	_add_button(grid, "Reset to defaults", func() -> void: registry.reset_to_defaults())
 	_add_button(grid, "Done", close)
 	done_button = _buttons[_buttons.size() - 1]
@@ -246,8 +246,9 @@ func _calibrate_gyro() -> void:
 	_busy = false
 
 
-## Hold the controllers like sword hilts, upright: whatever axis points up becomes the blade.
-func _capture_grip() -> void:
+## "Point both at the screen and keep still": gravity tells which device axis is up, so the blade
+## axis is made exactly level (perpendicular to it), then both hands are recentered.
+func _calibrate_aim() -> void:
 	if _busy:
 		return
 	_busy = true
@@ -256,29 +257,32 @@ func _capture_grip() -> void:
 		var dev := registry.device_for_hand(h)
 		if dev >= 0 and not dev in devs:
 			devs.append(dev)
-	_status.text = "Hold the controllers upright like sword hilts and keep still…"
-	await get_tree().create_timer(2.0).timeout
+	for n in [3, 2, 1]:
+		_status.text = "Point both controllers at the middle of the screen, the way you hold them to play, and keep still… %d" % n
+		await get_tree().create_timer(1.0).timeout
 	var sums: Dictionary = {}
-	var t_end := Time.get_ticks_msec() + 1000
+	var t_end := Time.get_ticks_msec() + 700
 	while Time.get_ticks_msec() < t_end:
 		for dev in devs:
 			sums[dev] = (sums.get(dev, Vector3.ZERO) as Vector3) + registry.source.accel(dev)
 		await get_tree().process_frame
 	for dev in devs:
-		var up := sums[dev] as Vector3  # SDL: the accelerometer points up at rest
-		if up.length() > 1e-3:
-			registry.profile_of(dev).blade_axis = _snap_axis(up.normalized())
-			registry.save_profile(dev)
-	_status.text = "Grip saved. Now point at the screen and hold the stick in to aim."
+		var p := registry.profile_of(dev)
+		p.blade_axis = level_blade(p.blade_axis, sums.get(dev, Vector3.ZERO) as Vector3)
+		registry.save_profile(dev)
+	_status.text = "Aim saved."
 	_busy = false
+	_recenter_now()
 
 
-## Snap to the nearest device axis when it's close (cleaner for the common upright grip).
-static func _snap_axis(v: Vector3) -> Vector3:
-	for a in [Vector3.RIGHT, Vector3.LEFT, Vector3.UP, Vector3.DOWN, Vector3.BACK, Vector3.FORWARD]:
-		if v.dot(a) > 0.94:
-			return a
-	return v
+## Remove the vertical part of the blade axis. accel_sum is along gravity in the device frame
+## (Godot's accelerometer points down at rest); the sign doesn't matter here.
+static func level_blade(blade: Vector3, accel_sum: Vector3) -> Vector3:
+	if accel_sum.length() < 1e-3:
+		return blade
+	var up := -accel_sum.normalized()
+	var flat := blade - up * blade.dot(up)
+	return flat.normalized() if flat.length() > 0.3 else blade
 
 
 func _recenter_countdown() -> void:
@@ -288,15 +292,20 @@ func _recenter_countdown() -> void:
 	for n in [3, 2, 1]:
 		_status.text = "Point both controllers at the middle of the screen… %d" % n
 		await get_tree().create_timer(1.0).timeout
+	_busy = false
+	_recenter_now()
+
+
+func _recenter_now() -> void:
 	var game := GlobalReferences.main_game_scene as BeepSaber_Game
 	var done: PackedStringArray = []
 	if game:
 		for m: MotionSaberInput in [game.left_motion, game.right_motion]:
 			if m and m.device() >= 0 and m.recenter():
 				done.append("left" if m.hand == "L" else "right")
+				m.rumble(0.4, 0.15)
 	_status.text = ("Recentered: %s." % ", ".join(done)) if not done.is_empty() \
 		else "Couldn't recenter: point the controllers at the screen (not straight up) and try again."
-	_busy = false
 
 
 func close() -> void:

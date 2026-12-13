@@ -4,6 +4,8 @@
 # camera, so the saber and the menu laser point where the controller points.
 # Buttons: from the device profile's roles. While a song plays only "pause" is reported; grip
 # presses (SL/SR, R) and everything else are ignored.
+# Recenter (outside songs): Home (right) / Capture (left), or hold the stick in for 0.5 s, while
+# pointing at the screen.
 extends SaberInputProvider
 class_name MotionSaberInput
 
@@ -23,6 +25,7 @@ var _last_accel := Vector3.INF
 var _last_sample_usec := -1
 var _recenter_since := -1
 var _recentered_this_hold := false
+var _recenter_press_down := false
 var samples := 0
 
 
@@ -115,16 +118,30 @@ func read_buttons(h: SaberInput) -> void:
 
 func _update_recenter() -> void:
 	var now := registry.source.now_usec()
-	if role_pressed("recenter"):
+	var press := role_pressed("recenter")
+	if press and not _recenter_press_down:
+		_do_recenter()
+	_recenter_press_down = press
+	if role_pressed("recenter_hold"):
 		if _recenter_since < 0:
 			_recenter_since = now
 			_recentered_this_hold = false
 		elif not _recentered_this_hold and now - _recenter_since >= RECENTER_HOLD_USEC:
 			_recentered_this_hold = true
-			if recenter():
-				rumble(0.4, 0.15)
+			_do_recenter()
 	else:
 		_recenter_since = -1
+
+
+## Recenter with feedback: one short buzz if it worked, two weak ones if the saber pointed
+## (almost) straight up or down.
+func _do_recenter() -> void:
+	if recenter():
+		rumble(0.4, 0.15)
+	else:
+		rumble(0.15, 0.06)
+		await Engine.get_main_loop().create_timer(0.12).timeout
+		rumble(0.15, 0.06)
 
 
 ## Point this hand's blade at the screen. If the controller is held still, tilt is also re-read

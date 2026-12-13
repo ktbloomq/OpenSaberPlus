@@ -25,13 +25,13 @@ var yaw_offset := 0.0
 var initialized := false
 
 
-## Start from a still accelerometer reading: tilt from gravity (accel points up at rest); the
-## initial yaw puts device +Z (SDL: toward the player) on world +Z.
+## Start from a still accelerometer reading: tilt from gravity (Godot's accel points down at
+## rest); the initial yaw puts device +Z (SDL: toward the player) on world +Z.
 func init_from_accel(accel: Vector3) -> void:
 	if accel.length() < 1e-6:
 		q = Quaternion.IDENTITY
 	else:
-		var q1 := _arc(accel.normalized(), Vector3.UP)
+		var q1 := _arc(-accel.normalized(), Vector3.UP)
 		var f := q1 * Vector3.BACK
 		var yaw := atan2(f.x, f.z) if Vector2(f.x, f.z).length() > 1e-3 else 0.0
 		q = (Quaternion(Vector3.UP, -yaw) * q1).normalized()
@@ -49,7 +49,7 @@ func step(dt: float, gyro: Vector3, accel: Vector3) -> void:
 		q = (q * Quaternion(g / m, m * dt)).normalized()
 	var an := accel.length()
 	if absf(an - GRAVITY) < still_accel_tolerance and m < still_gyro:
-		var c := _arc(q * (accel / an), Vector3.UP)
+		var c := _arc(q * (accel / an), Vector3.DOWN)
 		q = (Quaternion.IDENTITY.slerp(c, tilt_gain) * q).normalized()
 
 

@@ -52,7 +52,7 @@ Do this on the Linux box that drives the TV. Keep the wrist straps on.
 
    A falling chime means the session is finished.
 
-   **Ready stance**: hold each Joy-Con like a sword hilt: upright, stick on top, centred in front of you. The game imagines the saber extending forward from your fist toward the screen. **Use wired or HDMI audio while recording.** Bluetooth earbuds share the radio with the Joy-Cons and wrecked the left Joy-Con's data last time. Slash from the wrist and forearm, and come back to the ready stance after each slash.
+   **Ready stance**: point both Joy-Cons at the screen like sabers, with the top end (shoulder buttons) forward, centred in front of you. The saber is the Joy-Con's long axis. **Use wired or HDMI audio while recording.** Bluetooth earbuds share the radio with the Joy-Cons and wrecked the left Joy-Con's data last time. Slash from the wrist and forearm, and come back to the ready stance after each slash.
 
    | Key | Session | What you do |
    |---|---|---|

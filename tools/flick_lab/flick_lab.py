@@ -13,15 +13,17 @@ fixtures and must reach at least the baselines printed here.
 Algorithm (findings from the 12 Dec 2026 recordings; see docs/TV_MODE_PLAN.md §1b):
   1. Attitude: integrate the gyro (rad/s, device frame, right-handed) into a device->world
      quaternion. World axes: +Y up, +Z toward the player, +X right. Tilt is corrected toward the
-     accelerometer whenever the controller is nearly still. SDL's accelerometer reads +1 g pointing
-     UP at rest (SDL_sensor.h). Until 13 Dec 2026 this file took -accel as up, which put the whole
-     world upside down (a 180 deg turn about Z); the swipe formula below had the opposite sign, so
-     the results were identical. The initial yaw puts device +Z (SDL: "toward the player") on
-     world +Z.
-  2. Swipe direction in the screen plane comes from the WORLD angular velocity w:
-     (w.y, -w.x), i.e. the tip velocity w x (0,0,1) of a virtual pointer along +Z. The sign was
-     fitted to the prompted recordings. Because it uses the world-frame rotation, it doesn't care
-     how the Joy-Con is rolled in the hand.
+     accelerometer's gravity whenever the controller is nearly still. Godot NEGATES SDL's
+     accelerometer (drivers/sdl/joypad_sdl.cpp), so get_joy_accelerometer() points DOWN at rest,
+     while SDL's own convention points up. The initial yaw puts device +Z (SDL: "toward the
+     player", the bottom end of a Joy-Con) on world +Z, so the Joy-Con's top (-Z) faces the screen.
+  2. Swipe direction comes from the WORLD angular velocity w, with the saber pointing forward
+     along the Joy-Con's long axis (toward the screen): tip velocity = w x (0,0,-1) = (-w.y, w.x).
+     This is physical, and was checked on the prompted singles (13 Dec 2026): "left" slashes
+     rotate counter-clockwise seen from above (w.y > 0), and "down" slashes have w.x < 0.
+     Rotating about the vertical axis means left/right, and about the horizontal right axis means
+     up/down. This doesn't care how the Joy-Con is rolled in the hand, because the gyro measures the
+     real rotation in the world frame.
   3. Yaw drift (from saturation at about 2000 deg/s and sample loss) is corrected per flick: the
      horizontal rotation axis of up/down-ish flicks should line up with world X. Its mod-180
      deviation is fed back with gain ~0.3.
@@ -146,7 +148,7 @@ def gap_stats(stream):
 class FlickDetector:
     def __init__(self, a_still, on=6.0, off=3.0, refractory_us=60_000, tilt_gain=0.2, yaw_gain=0.3,
                  min_horizontal=0.6, valley_frac=0.7):
-        q1 = qbetween(unit(a_still), [0, 1, 0])  # SDL: the accelerometer points UP at rest
+        q1 = qbetween(unit(mul(a_still, -1)), [0, 1, 0])  # accel is the gravity vector (points down)
         f = qrot(q1, [0, 0, 1])
         yaw = math.atan2(f[0], f[2]) if math.hypot(f[0], f[2]) > 1e-3 else 0.0
         self.q = qnorm(qmul(qaxis([0, 1, 0], -yaw), q1))
@@ -166,7 +168,7 @@ class FlickDetector:
             self.q = qnorm(qmul(self.q, qaxis(g, m * dt)))
         an = norm(a)
         if abs(an - 9.81) < 1.5 and m < 3.0:  # nearly still: nudge tilt toward gravity
-            c = qbetween(qrot(self.q, mul(a, 1 / an)), [0, 1, 0])
+            c = qbetween(qrot(self.q, mul(a, 1 / an)), [0, -1, 0])
             ang = 2 * math.acos(min(1.0, abs(c[0])))
             if ang > 1e-6:
                 ax = unit(c[1:])
@@ -174,7 +176,7 @@ class FlickDetector:
                     ax = mul(ax, -1)
                 self.q = qnorm(qmul(qaxis(ax, ang * self.tilt_gain), self.q))
         w = qrot(self.q, g)
-        s = (t, m, (w[1], -w[0]), w)
+        s = (t, m, (-w[1], w[0]), w)
         if self.cur is None:
             if m > self.on and t - self.last_end > self.refr:
                 self.cur = [s]

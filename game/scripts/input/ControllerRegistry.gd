@@ -10,8 +10,9 @@ signal devices_changed
 signal assignment_changed
 
 const HANDS: PackedStringArray = ["L", "R"]
-## 2: blade axes use the physical gravity sign (version 1 files have them inverted).
-const CONFIG_VERSION := 2
+## 3: blade axis = -Z for Joy-Cons (pointing at the screen); versions 1-2 stored wrong axes, and
+##    the recenter roles changed.
+const CONFIG_VERSION := 3
 
 var config_path := "user://controllers.cfg"
 var source: JoypadSource
@@ -55,8 +56,12 @@ func profile_of(device: int) -> ControllerProfile:
 	if not profiles.has(k):
 		profiles[k] = ControllerProfile.default_for(devices.get(device, {}) as Dictionary)
 	var p := profiles[k] as ControllerProfile
-	if p.blade_axis == Vector3.ZERO:  # dropped by a config migration: use the default
-		p.blade_axis = ControllerProfile.default_for(devices.get(device, {}) as Dictionary).blade_axis
+	if p.blade_axis == Vector3.ZERO or p.roles.is_empty():  # dropped by a config migration
+		var dflt := ControllerProfile.default_for(devices.get(device, {}) as Dictionary)
+		if p.blade_axis == Vector3.ZERO:
+			p.blade_axis = dflt.blade_axis
+		if p.roles.is_empty():
+			p.roles = dflt.roles
 	return p
 
 
@@ -187,8 +192,9 @@ func load_config() -> void:
 			for field in cfg.get_section_keys(section):
 				d[field] = cfg.get_value(section, field)
 			var p := ControllerProfile.from_dict(k, d)
-			if version < 2:
-				p.blade_axis = Vector3.ZERO  # inverted in v1; profile_of() restores the default
+			if version < 3:
+				p.blade_axis = Vector3.ZERO  # wrong before v3; profile_of() restores the default
+				p.roles = {}
 			profiles[k] = p
 
 

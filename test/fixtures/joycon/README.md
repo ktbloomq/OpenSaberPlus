@@ -35,7 +35,7 @@ Set 1 (13:26, probe 0.1.0, **Bluetooth earbuds on**). Godot reported 240 ms of o
 | File | Session | Notes |
 |---|---|---|
 | `20261212_132622_rest.jsonl` | Rest, 60 s | R drift 0.2 °/min after bias removal; L 1.5 °/min at only 16 Hz |
-| `20261212_1331{38,55}_ready_stance.jsonl` | Ready stance | Long axis vertical: L device +X up, R device −X up (SDL accelerometer points up at rest; corrected 13 Dec 2026) |
+| `20261212_1331{38,55}_ready_stance.jsonl` | Ready stance = **pointing both sabers at the screen** | Long axis (device Z) level and toward the screen, rail side up: L device −X up, R +X up (Godot's accelerometer points down at rest) |
 | `20261212_133213_flicks_L_btaudio.jsonl` | Left singles | Broken link (26 Hz, 512 gaps > 50 ms). Not gated |
 | `20261212_133337_flicks_R.jsonl` | Right singles | 38/40, slashes ~127 ms after the beep (BT delay) |
 | `20261212_133502_stream_L_btaudio.jsonl` | Left streams | Broken link. Not gated |
