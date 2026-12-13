@@ -189,6 +189,28 @@ Agent tests:
 - T2: still-trace drift below X°/min after gravity correction; grip-neutral trace points forward to within Y°. Set the thresholds from the Phase 0 data.
 H: on the TV, open controller setup, check that the Joy-Cons are pre-assigned and the keyboard is listed, swap hands and back, then point and click through the main menu, settings and song select with Joy-Cons only, then pause and resume. If you have a non-Nintendo gyro pad, assign it too.
 
+**Built (tv/p3-joycon).**
+- `game/scripts/input/`:
+  - `AttitudeFilter` is the GDScript port of the flick_lab attitude code, plus `recenter()`.
+  - `JoypadSource` is the device backend: live Input, or `TraceJoypadSource` for replaying probe JSONL.
+  - `ControllerProfile` holds the blade axis, roles (`select`/`pause`/`recenter`), stick axes and Godot gyro calibration. The Joy-Con defaults come from the fixtures README.
+  - `ControllerRegistry` is the autoload **`Controllers`**. It holds defaults, manual choices and hot-plug state, saved to `user://controllers.cfg`.
+  - `MotionSaberInput` and `ReplaySaberInput`.
+- **Pose:** the blade axis is rotated by the filter and pivots at a virtual wrist at camera + (±0.22, −0.3, −0.3). Hold the stick in for 0.5 s while pointing at the screen to recenter. The Settings "Recenter" button also recenters both hands.
+- **Buttons:** ZL/ZR = select (the laser click), −/+ = pause, stick click = recenter. **While a song plays, only pause is reported** (`SaberInput.in_song`), so grip presses (SL, SR, L, R) do nothing.
+- **Setup screen** (`game/ui/ControllerSetup`). A 2D overlay with keyboard, mouse and joypad focus navigation, opened in three ways: from Settings → "Controllers…", with F2, or automatically when motion controllers are connected but a hand is unassigned. It covers:
+  - the device list, with a motion badge, the measured rate and a live gyro meter (non-motion devices are greyed out);
+  - assigning a hand by pressing a button on the controller;
+  - swap, reset to defaults, gyro calibration (Godot API, stored per device), grip capture (whichever axis points up becomes the blade), and the input mode;
+  - a warning when the Joy-Cons are merged (started without `run-tv.sh`).
+- `Settings.input_mode`: `auto | motion | sim` (no `xr` option, since XR is abandoned).
+- `run-tv.sh` sets the two SDL hints and runs an exported `OpenSaber.x86_64` next to it, or the project in Godot.
+- Tests:
+  - T1: the filter (9), the registry (9) and the motion provider (7).
+  - T2 on the fixtures: ready stance worst 17.3° (L) and 13.1° (R) from vertical (gate 20°). Rest drift 0.22 °/min for R after 5 s of bias calibration (gate 3 °/min), matching flick_lab.
+  - T3: boot with fake Joy-Cons. The hands switch to motion, − pauses, grip buttons don't, and the setup screen auto-opens and assigns by button.
+- Deferred: `BotSaberInput` moves to Phase 4, where the judge gives it something to test. The main-menu button is not added (Settings and F2 cover it). A Linux export preset can't place `run-tv.sh` next to the binary, so copy it there by hand.
+
 ### Phase 4: Flick detector and judge (the gameplay)
 - `FlickDetector` (port of `tools/flick_lab`), `FlickJudge` (±300 ms window, sign recovery), the global `Settings.audio_latency_ms` (per output device, applied in all modes), `Cuttable.judge_flick()`, the `Scoreboard.note_cut` override, cut visuals, chains, misses, forced No Bombs and No Walls, and the TV highscore bit (after the Constants fix).
 

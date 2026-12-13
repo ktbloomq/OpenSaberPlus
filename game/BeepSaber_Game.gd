@@ -147,7 +147,39 @@ func update_health(delta: float) -> void:
 # the provided 'next_state'.
 func _transition_game_state(next_state: GameState) -> void:
 	gamestate = next_state
+	var playing := next_state == gamestate_playing
+	left_controller.in_song = playing
+	right_controller.in_song = playing
 	gamestate._ready(self)
+
+
+var left_motion: MotionSaberInput
+var right_motion: MotionSaberInput
+var controller_setup: ControllerSetup
+
+
+## Opens the controller setup overlay (settings button, F2, or automatically on first start).
+func open_controller_setup() -> void:
+	if is_instance_valid(controller_setup):
+		return
+	controller_setup = (load("res://game/ui/ControllerSetup/ControllerSetup.gd") as GDScript).new() as ControllerSetup
+	add_child(controller_setup)
+
+
+## Desktop start with motion controllers connected but a hand still unassigned: ask once.
+func _maybe_open_controller_setup() -> void:
+	if vr.inVR or Settings.input_mode == "sim":
+		return
+	var any_motion := false
+	for dev: int in Controllers.devices:
+		any_motion = any_motion or Controllers.has_motion(dev)
+	if any_motion and (Controllers.device_for_hand("L") < 0 or Controllers.device_for_hand("R") < 0):
+		open_controller_setup()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_F2:
+		open_controller_setup()
 
 func show_MapSourceDialogs(showing: bool = true) -> void:
 	map_source_dialogs.visible = showing
@@ -237,6 +269,11 @@ func _ready() -> void:
 	# simulator (added below when not in VR) registers its own after these.
 	left_controller.add_provider(XRSaberInput.new(left_xr_controller))
 	right_controller.add_provider(XRSaberInput.new(right_xr_controller))
+	# Then motion controllers assigned in the ControllerRegistry (Joy-Cons etc.).
+	left_motion = MotionSaberInput.new("L", Controllers)
+	right_motion = MotionSaberInput.new("R", Controllers)
+	left_controller.add_provider(left_motion)
+	right_controller.add_provider(right_motion)
 
 	debug_info_label.visible = Settings.show_debug_info
 	set_colors_from_settings()
@@ -249,6 +286,7 @@ func _ready() -> void:
 	UI_AudioEngine.attach_children(online_search_keyboard)
 	
 	_transition_game_state(gamestate_mapselection)
+	_maybe_open_controller_setup.call_deferred()
 	
 	@warning_ignore("return_value_discarded")
 	Scoreboard.score_changed.connect(_display_points)
@@ -483,6 +521,10 @@ func recenter():
 	var xr_camera := $XROrigin3D/XRCamera3D as XRCamera3D
 	xr_origin.rotation.y -= xr_camera.global_rotation.y
 	xr_origin.position -= (xr_camera.global_position * Vector3(1,0,1)) - Vector3(0,0,1)
+	# Motion controllers: whatever they point at now becomes "the screen".
+	for m: MotionSaberInput in [left_motion, right_motion]:
+		if m and m.is_active():
+			m.recenter()
 
 func _set_hand(right: bool, hand: bool) -> void:
 	var angle_offset := -45. if hand else 0.

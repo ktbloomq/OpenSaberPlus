@@ -29,7 +29,8 @@ You can play custom songs by downloading them in the in-game menu.
 `test/run_tests.sh` runs every headless check: import, GdUnit4 suites in `test/gdunit/`, the Joy-Con flick reference (`tools/flick_lab`) and the probe self-test.
 
 # TV mode (work in progress)
-This fork is adding a non-VR "TV mode" driven by Joy-Con wrist flicks. See `docs/TV_MODE_PLAN.md`. The OpenXR/VR code is currently unmaintained (no headset to test with).
+This fork is adding a non-VR "TV mode" driven by Joy-Con wrist flicks. See `docs/TV_MODE_PLAN.md`.
+Start it with `./run-tv.sh` (Linux): it keeps the two Joy-Cons separate, so both gyros work. In the game, press F2 or use Settings → Controllers… to assign controllers. To aim, point at the screen and hold the stick in for half a second. The OpenXR/VR code is currently unmaintained (no headset to test with).
 
 # Credits
 The included Music Track is Time Lapse by TheFatRat (https://www.youtube.com/watch?v=3fxq7kqyWO8)

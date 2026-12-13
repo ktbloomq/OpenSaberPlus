@@ -50,6 +50,7 @@ var right_saber_col_state := false
 
 func _ready() -> void:
 	UI_AudioEngine.attach_children(self)
+	_add_controller_settings()
 	
 	if OS.get_name() in ["Android", "Web"]:
 		spectator_hud_control.hide()
@@ -326,3 +327,43 @@ func _on_background_mode_selected(item: int) -> void:
 
 func _on_left_handed_toggled(value: bool) -> void:
 	Settings.left_handed = value
+
+
+## TV mode: input mode and the controller setup screen, inserted under the Recenter button.
+func _add_controller_settings() -> void:
+	var vbox := $ScrollContainer/VBox as VBoxContainer
+	var after := ($ScrollContainer/VBox/recenter as Control).get_index() + 1
+	var controllers := Button.new()
+	controllers.name = "controllers"
+	controllers.text = "Controllers…"
+	controllers.pressed.connect(func() -> void:
+		if beepsaber_game:
+			beepsaber_game.open_controller_setup())
+	vbox.add_child(controllers)
+	vbox.move_child(controllers, after)
+	var row := HBoxContainer.new()
+	row.name = "input_mode_row"
+	var label := Label.new()
+	label.text = "Saber input"
+	row.add_child(label)
+	var mode := OptionButton.new()
+	mode.name = "input_mode"
+	for m in ["Automatic", "Motion controllers", "Keyboard and mouse"]:
+		mode.add_item(m)
+	mode.selected = maxi(0, Array(Settings.INPUT_MODES).find(Settings.input_mode))
+	mode.item_selected.connect(func(i: int) -> void:
+		Settings.input_mode = Settings.INPUT_MODES[i])
+	_input_mode_option = mode
+	# A method, not a lambda: Godot drops it automatically when this panel is freed.
+	Settings.changed.connect(_on_settings_changed_input_mode)
+	row.add_child(mode)
+	vbox.add_child(row)
+	vbox.move_child(row, after + 1)
+
+
+var _input_mode_option: OptionButton
+
+
+func _on_settings_changed_input_mode(key: StringName) -> void:
+	if key == &"input_mode" and is_instance_valid(_input_mode_option):
+		_input_mode_option.selected = maxi(0, Array(Settings.INPUT_MODES).find(Settings.input_mode))

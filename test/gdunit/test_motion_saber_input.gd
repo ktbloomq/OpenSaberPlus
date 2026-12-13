@@ -1,0 +1,112 @@
+# T1: MotionSaberInput buttons (profile roles, song lock), recenter hold, rumble, pose.
+extends GdUnitTestSuite
+
+var src: FakeJoypadSource
+var reg: ControllerRegistry
+var hand: SaberInput
+var motion: MotionSaberInput
+var _saved_mode: String
+
+
+func before_test() -> void:
+	_saved_mode = Settings.input_mode
+	Settings.input_mode = "auto"
+	src = FakeJoypadSource.new()
+	reg = auto_free(ControllerRegistry.new())
+	reg.config_path = ""
+	reg.use_source(src)
+	src.connect_device(0, FakeJoypadSource.joycon("L", "l1"))
+	src.connect_device(1, FakeJoypadSource.joycon("R", "r1"))
+	hand = auto_free(SaberInput.new())
+	add_child(hand)
+	hand.set_physics_process(false)
+	hand.set_process(false)
+	motion = MotionSaberInput.new("R", reg)
+	hand.add_provider(motion)
+	_tick()
+
+
+func after_test() -> void:
+	Settings.input_mode = _saved_mode
+
+
+func _tick(dt_usec := 14_000) -> void:
+	src.t += dt_usec
+	hand.tick(dt_usec / 1e6)
+
+
+func test_active_only_with_an_assigned_device_and_mode() -> void:
+	assert_object(hand.active_provider).is_same(motion)
+	Settings.input_mode = "sim"
+	_tick()
+	assert_object(hand.active_provider).is_null()
+	Settings.input_mode = "motion"
+	_tick()
+	assert_object(hand.active_provider).is_same(motion)
+	src.disconnect_device(1)
+	_tick()
+	assert_object(hand.active_provider).is_null()
+
+
+func test_zr_selects_plus_pauses_grip_buttons_ignored() -> void:
+	src.set_axis(1, JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	_tick()
+	assert_bool(hand.trigger_just_pressed()).is_true()
+	src.set_axis(1, JOY_AXIS_TRIGGER_RIGHT, 0.0)
+	for b in [JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_PADDLE1, JOY_BUTTON_PADDLE3, JOY_BUTTON_A, JOY_BUTTON_B]:
+		src.set_button(1, b, true)
+	_tick()
+	assert_bool(hand.trigger_pressed() or hand.ax_pressed() or hand.by_pressed() or hand.menu_pressed()).is_false()
+	src.set_button(1, JOY_BUTTON_START, true)
+	_tick()
+	assert_bool(hand.pause_just_pressed()).is_true()
+
+
+func test_in_song_only_pause_is_reported() -> void:
+	hand.in_song = true
+	src.set_axis(1, JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	_tick()
+	assert_bool(hand.trigger_pressed()).is_false()
+	src.set_button(1, JOY_BUTTON_START, true)
+	_tick()
+	assert_bool(hand.pause_just_pressed()).is_true()
+
+
+func test_recenter_after_half_second_hold() -> void:
+	# Right Joy-Con blade = device +X. Lay it so +X points right (world), then hold stick click.
+	motion.filter.init_from_accel(Vector3(0, -9.81, 0))
+	motion.filter.q = Quaternion(Vector3.UP, PI / 2)
+	assert_vector(motion.blade_world()).is_equal_approx(Vector3.FORWARD, Vector3.ONE * 1e-3)
+	motion.filter.q = Quaternion.IDENTITY  # blade now points world +X (right)
+	src.set_button(1, JOY_BUTTON_RIGHT_STICK, true)
+	_tick(10_000)   # hold starts
+	_tick(200_000)  # 0.2 s: not yet
+	assert_vector(motion.blade_world()).is_equal_approx(Vector3.RIGHT, Vector3.ONE * 1e-3)
+	_tick(350_000)  # 0.55 s
+	assert_vector(motion.blade_world()).is_equal_approx(Vector3.FORWARD, Vector3.ONE * 1e-3)
+	assert_int(src.vibrations.size()).is_equal(1)
+	_tick(600_000)  # still holding: no second recenter / buzz
+	assert_int(src.vibrations.size()).is_equal(1)
+
+
+func test_rumble_goes_to_the_assigned_device() -> void:
+	hand.simple_rumble(0.75, 0.1)
+	assert_array(src.vibrations).is_equal([[1, 0.75, 0.75, 0.1]])
+	hand.simple_rumble(0.0, 0.1)  # "stop" pulses aren't sent
+	assert_int(src.vibrations.size()).is_equal(1)
+
+
+func test_pose_follows_attitude_and_sits_right_of_camera() -> void:
+	motion.filter.q = Quaternion.IDENTITY
+	motion.filter.initialized = true
+	_tick()
+	# Blade (+X device) -> world +X; hand -Z must point there.
+	var fwd := -hand.global_transform.basis.z
+	assert_vector(fwd).is_equal_approx(Vector3.RIGHT, Vector3.ONE * 1e-3)
+	assert_float(hand.global_transform.origin.x).is_greater(0.0)
+
+
+func test_thumbstick_uses_profile_axes() -> void:
+	src.set_axis(1, JOY_AXIS_RIGHT_Y, -0.8)
+	_tick()
+	assert_vector(hand.get_thumbstick()).is_equal(Vector2(0, -0.8))

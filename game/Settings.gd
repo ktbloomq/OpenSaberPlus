@@ -108,6 +108,13 @@ var explain: bool:
 	set(value):
 		explain = value
 		set_and_emit(&"explain", value)
+## Which input drives the sabers: "auto" (XR if a headset is active, else assigned motion
+## controllers, else keyboard/mouse), "motion", or "sim" (keyboard/mouse only).
+const INPUT_MODES: PackedStringArray = ["auto", "motion", "sim"]
+var input_mode: String:
+	set(value):
+		input_mode = value if value in INPUT_MODES else "auto"
+		set_and_emit(&"input_mode", input_mode)
 var left_handed: bool:
 	set(value):
 		left_handed = value
@@ -237,6 +244,7 @@ var default_values = {
 	mixed_reality = false,
 	explain = false,
 	left_handed = false,
+	input_mode = "auto",
 	not_music_dl = false,
 	swing_scoring = true,
 	bombs_enabled = true,
