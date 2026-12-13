@@ -51,8 +51,10 @@ static func get_rank_key(diff_rank: int) -> int:
 		diff_rank |= Constants.DIFFICULTY_HEALTH
 	if Settings.arrows_enabled:
 		diff_rank |= Constants.DIFFICULTY_ARROWS
-	if Settings.bombs_enabled:
+	if Settings.bombs_enabled and not TvPlay.active:  # TV mode plays without bombs
 		diff_rank |= Constants.DIFFICULTY_BOMBS
+	if TvPlay.active:
+		diff_rank |= Constants.DIFFICULTY_TV_GESTURES
 	if Settings.claws:
 		diff_rank |= Constants.DIFFICULTY_CLAWS
 	diff_rank = diff_rank & ~Constants.DIFFICULTY_WIDTH_MASK

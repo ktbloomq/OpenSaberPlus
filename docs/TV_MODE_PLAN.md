@@ -226,6 +226,44 @@ Agent tests:
 - T3: perfect, wrong-direction and recoil bots on Timelapse Easy.
 H: play Timelapse Easy and one downloaded Normal or Hard map on the TV. Report whether misses felt fair, and record any session that felt wrong, using the probe's in-game record flag.
 
+**Built (tv/p4-gestures).** In TV mode the sabers are gone from gameplay. Notes are cut by wrist gestures, and each gesture goes to the next notes of its hand's colour.
+- **When TV mode is on:** a song starts with no headset while a motion controller drives a hand, or with input mode "motion". `TvPlay.active` is set for that song.
+- **What changes in a TV song:**
+  - Sabers are hidden and their collisions turned off.
+  - Bombs and walls are removed.
+  - The notes each hand would cut next are drawn 1.2× bigger ("targeted").
+  - Notes are no longer auto-missed when they fly past MISS_Z. The judge decides hits and misses, with a far backstop.
+- `game/scripts/input/FlickDetector.gd`: the flick_lab detector, ported. It runs on the hand's shared AttitudeFilter, so recentering helps gestures too.
+- `game/scripts/tv/FlickJudge.gd`: the judge rules from §2.4, kept pure. Swing grouping and the centremost note come from flick_lab. When the judge decides a hand is upside down, `on_flip` rotates that controller's yaw by 180°.
+- `game/scripts/tv/TvPlay.gd` connects it all:
+  - It converts flick timestamps to song time.
+  - Hits cut every note of the swing plus any chain links of its head. Cut pieces fly along the gesture direction, and the matching controller rumbles.
+  - Score = timing (1.0 within ±50 ms, falling to 0.2 at ±300 ms) + angle + a fixed distance part, plus up to 100 % strength bonus (peak 6 to 16 rad/s).
+  - Misses are declared 0.25 s after a window closes, because detection finishes only once the wrist slows down.
+- **Global audio delay:**
+  - `BeepSaber_Game.song_time()` = playback position + time since last mix − (`AudioServer.get_output_latency()` + `Settings.audio_offset_ms`). It drives note spawning in **all** modes and gesture judging.
+  - The latency reported by the driver follows the output device: Bluetooth earbuds measured 0.24 s and a wired headset 0.05 s.
+  - The offset is in Settings ("Audio delay offset (ms)"). The calibration screen is Phase 5.
+- **Highscores:** the `DIFFICULTY_TV_GESTURES` bit (0x4000000) is added, and the bombs bit is never set in TV mode. CLAUDE.md finding #2 is fixed: `HANDEDNESS_IGNORE` now has both handedness bits, so it no longer equals `FORCE_RIGHT`.
+- **Fix to an existing bug:** `Utils.custom_thread_call/wait` now take a lock around their bookkeeping. Map loading starts threads from several threads at once, and the unlocked array occasionally returned null, so a map failed to load (about 1 in 3 full test runs).
+- **Tests:**
+  - T1 detector (6): directions, peak, threshold, stream split, yaw feedback.
+  - T1 judge (12): window, wind-up, recoil, expiry, hands/any-hand, dots, ±45°, stack centremost, slider middle, opposite directions, flip, left/right not mirrored.
+  - T2 GDScript on the fixtures:
+    - singles 39/40 L, 39/40 R, 38/40 R (earlier session);
+    - streams 30/32 L, 27/32 R;
+    - local song 211/256 R (82 %) and 224/273 L (82 %), the same as flick_lab or better;
+    - no false flicks at rest.
+  - T3 bots on Timelapse Easy (20 s, 17 swings), plus checks that the audio offset shifts song time and that upcoming notes are highlighted:
+    - perfect bot: 17/17, no misses;
+    - 90°-off bot: 0 hits;
+    - fully mirrored bot: recovered by flips;
+    - wind-up + 200 ms late + recoil bot: 17/17, no misses.
+- **Not yet:**
+  - Chains are cut only through their head note.
+  - 360°/90° lane rotation maps are judged in screen space, ignoring lane rotation.
+  - Phase 6 stretch: bombs, walls, and judging each note of a multi-note swing.
+
 ### Phase 5: TV presentation and latency
 - `TVCamera` (third-person framing, like SpectatorWindow) and a CanvasLayer HUD.
 - Latency calibration screen for `Settings.audio_latency_ms` (§2.4): flick or press to a metronome and store the median offset for the current audio output. Results screens offer the session's measured offset. Tell the user to enable the TV's Game Mode.

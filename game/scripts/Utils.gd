@@ -103,24 +103,38 @@ static func binary_to_json(data: PackedByteArray) -> Dictionary:
 	
 static var thread_finished : Array[Thread] = []
 static var fake_thread_finished = {}
+# Map loading starts threads from several threads at once (note/obstacle/arc/event loaders each
+# split their work), so the bookkeeping must be locked. Without it, concurrent append/remove_at
+# occasionally lost a thread and the loader got null instead of its results (seen in tests as
+# "assign Nil to Array[Array]" in Map.load_note_stack_v2).
+static var _thread_lock := Mutex.new()
 
 static func custom_thread_wait_to_finish(thread : Thread):
-	if thread in thread_finished:
-		var r = thread.wait_to_finish()
-		thread_finished.remove_at(thread_finished.find(thread))
-		return r
-	elif thread in fake_thread_finished:
-		var r = fake_thread_finished[thread]
-		fake_thread_finished.erase(thread)
-		return r
-	return null
+	_thread_lock.lock()
+	var real: bool = thread in thread_finished
+	if real:
+		thread_finished.erase(thread)
+	_thread_lock.unlock()
+	if real:
+		return thread.wait_to_finish()
+	_thread_lock.lock()
+	var fake: bool = thread in fake_thread_finished
+	var r = fake_thread_finished.get(thread)
+	fake_thread_finished.erase(thread)
+	_thread_lock.unlock()
+	return r if fake else null
 
 static func custom_thread_call(thread : Thread, function : Callable, params := []):
 	if OS.get_name() == &"Web":
-		fake_thread_finished[thread] = function.callv(params)
+		var result = function.callv(params)
+		_thread_lock.lock()
+		fake_thread_finished[thread] = result
+		_thread_lock.unlock()
 		return 0
 	else:
+		_thread_lock.lock()
 		thread_finished.append(thread)
+		_thread_lock.unlock()
 		return thread.start(function.bindv(params))
 
 static func precise_measurement(x : int) -> float:

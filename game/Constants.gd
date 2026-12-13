@@ -65,7 +65,10 @@ const DIFFICULTY_FLIP_VERTICAL := 0x200000
 const DIFFICULTY_FLIP_MASK := 0x100000 | 0x200000
 const DIFFICULTY_HANDEDNESS_FORCE_LEFT := 0x400000
 const DIFFICULTY_HANDEDNESS_FORCE_RIGHT := 0x800000
-const DIFFICULTY_HANDEDNESS_IGNORE := 0x800000
+# Was 0x800000, the same as FORCE_RIGHT (CLAUDE.md finding #2), so "ignore side" scores were
+# stored with "right only" ones. Both bits = ignore. Older ignore-side records stay under
+# FORCE_RIGHT (they can't be told apart).
+const DIFFICULTY_HANDEDNESS_IGNORE := 0x400000 | 0x800000
 const DIFFICULTY_HANDEDNESS_MASK := 0x400000 | 0x800000
 const FLIP_MASK := 3
 const FLIP_HORIZONTAL := 1
@@ -77,6 +80,8 @@ const HANDEDNESS_FORCE_LEFT := 2
 const HANDEDNESS_FORCE_RIGHT := 3
 const HANDEDNESSES := [ [0, "Normal Hands"], [HANDEDNESS_IGNORE, "Ignore Side"], [HANDEDNESS_FORCE_LEFT, "Left Only"], [HANDEDNESS_FORCE_RIGHT, "Right Only"] ]
 const SIZES := [ [50, "Small Blocks"], [100, "Normal Blocks"], [150, "Big Blocks"], [225, "Giant Blocks"]]
+# Played in TV mode with gestures (TvPlay): its own highscore table, never mixed with saber scores.
+const DIFFICULTY_TV_GESTURES := 0x4000000
 const DIFFICULTY_BLOCK_SIZE_MASK := 0x1000000 | 0x2000000
 const DIFFICULTY_BLOCK_SIZE_SMALL := 0x1000000
 const DIFFICULTY_BLOCK_SIZE_BIG := 0x2000000

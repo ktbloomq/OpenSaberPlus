@@ -41,6 +41,7 @@ func spawn(note_info: ColorNoteInfo, current_beat: float) -> void:
 	# re-enable our process_mode first otherwise it seems like Godot-internals
 	# can behave weirdly (ex. AnimationPlayer won't always play correctly)
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	external_judge = false
 	
 	var color := Map.color_left if note_info.color == 0 else Map.color_right
 	speed = Constants.BEAT_DISTANCE * Map.current_info.beats_per_minute * 0.016666666666666667
@@ -96,6 +97,7 @@ func spawn(note_info: ColorNoteInfo, current_beat: float) -> void:
 	
 	slice_particles.reset()
 	mi.visible = true
+	mi.scale = Vector3.ONE
 
 # call this when clearing the track
 func clear_from_track() -> void:
@@ -164,6 +166,28 @@ func cut(saber: LightSaber, cut_speed: Vector3, cut_plane: Plane, controller: Sa
 		# release() will be called by Cuttable class when it sees both pieces die
 	else:
 		release() # release now instead of waiting for cut pieces to die off
+
+## TV mode: the next notes each hand's gesture will cut are drawn slightly bigger.
+func set_targeted(on: bool) -> void:
+	mi.scale = Vector3.ONE * (TARGET_SCALE if on else 1.0)
+
+const TARGET_SCALE := 1.2
+
+
+## TV mode: cut by a gesture (no saber). dir is the swipe direction on screen (+x right, +y up).
+func tv_cut(dir: Vector2) -> void:
+	cutted.emit(true)
+	var d := Vector3(dir.x, dir.y, 0.0)
+	if d.length() < 1e-6:
+		d = Vector3.DOWN
+	var normal := d.normalized().cross(Vector3.BACK).normalized()
+	var plane := Plane(normal, global_transform.origin)
+	hide_cube()
+	if Settings.cube_cuts_falloff:
+		_start_cut_pieces(plane)
+	else:
+		release()
+
 
 # cut the cube by creating two rigid bodies and using a CSGBox to create
 # the cut plane
