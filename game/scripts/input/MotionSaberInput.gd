@@ -1,0 +1,145 @@
+# Drives one hand from any motion controller the ControllerRegistry assigned to it (Joy-Con,
+# DualSense, ...). docs/TV_MODE_PLAN.md §2.1-2.2.
+# Pose: orientation from AttitudeFilter, pivoting around a fixed virtual wrist in front of the
+# camera, so the saber and the menu laser point where the controller points.
+# Buttons: from the device profile's roles. While a song plays only "pause" is reported; grip
+# presses (SL/SR, R) and everything else are ignored.
+extends SaberInputProvider
+class_name MotionSaberInput
+
+const RECENTER_HOLD_USEC := 500_000
+const MAX_DT := 0.1
+
+## Virtual wrist position relative to the camera (x is mirrored for the left hand).
+var wrist_offset := Vector3(0.22, -0.3, -0.3)
+
+var hand: String
+var registry: ControllerRegistry
+var filter := AttitudeFilter.new()
+
+var _device := -1
+var _last_gyro := Vector3.INF
+var _last_accel := Vector3.INF
+var _last_sample_usec := -1
+var _recenter_since := -1
+var _recentered_this_hold := false
+var samples := 0
+
+
+func _init(which_hand: String, reg: ControllerRegistry) -> void:
+	hand = which_hand
+	registry = reg
+
+
+func device() -> int:
+	return registry.device_for_hand(hand) if registry else -1
+
+
+func profile() -> ControllerProfile:
+	return registry.profile_of(device())
+
+
+func is_active() -> bool:
+	if vr.inVR or not Settings.input_mode in ["auto", "motion"]:
+		return false
+	return device() >= 0
+
+
+## Pull the latest sensor sample into the filter. Safe to call several times per frame: only
+## distinct samples are integrated, with the real time between them.
+func sample() -> void:
+	var dev := device()
+	if dev != _device:
+		_device = dev
+		filter = AttitudeFilter.new()
+		_last_sample_usec = -1
+		samples = 0
+	if dev < 0:
+		return
+	var src := registry.source
+	var g := src.gyro(dev)
+	var a := src.accel(dev)
+	if g == _last_gyro and a == _last_accel:
+		return
+	var now := src.now_usec()
+	var dt := 0.0 if _last_sample_usec < 0 else clampf((now - _last_sample_usec) / 1e6, 0.0, MAX_DT)
+	_last_sample_usec = now
+	_last_gyro = g
+	_last_accel = a
+	if a.length() < 1.0 and not filter.initialized:
+		return  # no data yet
+	filter.step(dt, g, a)
+	samples += 1
+
+
+func blade_world() -> Vector3:
+	return filter.world_axis(profile().blade_axis)
+
+
+func update_pose(h: SaberInput) -> void:
+	sample()
+	var cam := Transform3D.IDENTITY
+	if is_instance_valid(vr.vrCamera) and vr.vrCamera.is_inside_tree():
+		cam = vr.vrCamera.global_transform
+	var yaw := Basis(Vector3.UP, cam.basis.get_euler().y)
+	var off := wrist_offset
+	if hand == "L":
+		off.x = -off.x
+	var rot := Basis(filter.world_q() * AttitudeFilter.hand_to_device(profile().blade_axis))
+	h.global_transform = Transform3D(yaw * rot, cam * off)
+
+
+func role_pressed(role: String) -> bool:
+	var dev := device()
+	if dev < 0:
+		return false
+	var src := registry.source
+	for spec: String in profile().specs(role):
+		var n := int(spec.substr(1))
+		if spec.begins_with("b") and src.button(dev, n):
+			return true
+		if spec.begins_with("a") and src.axis(dev, n) > 0.5:
+			return true
+	return false
+
+
+func read_buttons(h: SaberInput) -> void:
+	var pause := role_pressed("pause")
+	if h.in_song:
+		h.set_raw_buttons(false, false, false, pause)
+		_recenter_since = -1
+		return
+	h.set_raw_buttons(role_pressed("select"), false, false, pause)
+	_update_recenter()
+
+
+func _update_recenter() -> void:
+	var now := registry.source.now_usec()
+	if role_pressed("recenter"):
+		if _recenter_since < 0:
+			_recenter_since = now
+			_recentered_this_hold = false
+		elif not _recentered_this_hold and now - _recenter_since >= RECENTER_HOLD_USEC:
+			_recentered_this_hold = true
+			if recenter():
+				rumble(0.4, 0.15)
+	else:
+		_recenter_since = -1
+
+
+## Point this hand's blade at the screen. False if it points (almost) straight up or down.
+func recenter() -> bool:
+	return filter.recenter(profile().blade_axis)
+
+
+func get_thumbstick() -> Vector2:
+	var p := profile()
+	if device() < 0 or p.stick.x < 0:
+		return Vector2.ZERO
+	var src := registry.source
+	return Vector2(src.axis(device(), p.stick.x), src.axis(device(), p.stick.y))
+
+
+func rumble(intensity: float, duration: float) -> void:
+	if device() >= 0 and intensity > 0.0:
+		registry.source.vibrate(device(), intensity, intensity, duration)

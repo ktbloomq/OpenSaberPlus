@@ -26,6 +26,9 @@ var menu_last_frame := false
 
 var movement_aabb := AABB()
 
+## True while a song is playing. Motion providers then report only pause (docs/TV_MODE_PLAN.md).
+var in_song := false
+
 var _is_simple_rumbling := false
 var _rumble_duration_remaining := 0.0
 
