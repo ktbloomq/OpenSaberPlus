@@ -17,12 +17,14 @@ var gamestate: GameState = gamestate_bootup
 var current_health := Constants.HEALTH_START
 
 @onready var xr_origin := $XROrigin3D as XROrigin3D
-@onready var left_controller := $XROrigin3D/LeftController as BeepSaberController
-@onready var right_controller := $XROrigin3D/RightController as BeepSaberController
-@onready var left_saber := $XROrigin3D/LeftController/LeftLightSaber as LightSaber
-@onready var right_saber := $XROrigin3D/RightController/RightLightSaber as LightSaber
-@onready var left_ui_raycast := $XROrigin3D/LeftController/LeftLightSaber/UIRaycast as UIRaycast
-@onready var right_ui_raycast := $XROrigin3D/RightController/RightLightSaber/UIRaycast as UIRaycast
+@onready var left_controller := $XROrigin3D/LeftHand as SaberInput
+@onready var right_controller := $XROrigin3D/RightHand as SaberInput
+@onready var left_xr_controller := $XROrigin3D/LeftXRController as XRController3D
+@onready var right_xr_controller := $XROrigin3D/RightXRController as XRController3D
+@onready var left_saber := $XROrigin3D/LeftHand/LeftLightSaber as LightSaber
+@onready var right_saber := $XROrigin3D/RightHand/RightLightSaber as LightSaber
+@onready var left_ui_raycast := $XROrigin3D/LeftHand/LeftLightSaber/UIRaycast as UIRaycast
+@onready var right_ui_raycast := $XROrigin3D/RightHand/RightLightSaber/UIRaycast as UIRaycast
 @onready var goggles_shader := ($XROrigin3D/XRCamera3D/VRGoggles as MeshInstance3D).material_override as ShaderMaterial
 @onready var debug_info_label := $XROrigin3D/XRCamera3D/PlayerHead/DebugInfoLabel as MeshInstance3D
 
@@ -168,7 +170,7 @@ func _submit_highscore(player_name: String) -> void:
 			
 		_transition_game_state(gamestate_mapcomplete)
 
-func _check_and_update_saber(controller: BeepSaberController, saber: LightSaber) -> void:
+func _check_and_update_saber(controller: SaberInput, saber: LightSaber) -> void:
 	# to allow extending/sheething the saber while not playing a song
 	if ((not song_player.playing)
 		and (controller.ax_just_pressed() or controller.by_just_pressed())
@@ -230,6 +232,11 @@ func _ready() -> void:
 	)
 	
 	vr.pose_recentered.connect(recenter)
+	
+	# Input providers, first active wins: XR controllers when OpenXR tracks them; the desktop
+	# simulator (added below when not in VR) registers its own after these.
+	left_controller.add_provider(XRSaberInput.new(left_xr_controller))
+	right_controller.add_provider(XRSaberInput.new(right_xr_controller))
 
 	debug_info_label.visible = Settings.show_debug_info
 	set_colors_from_settings()

@@ -123,7 +123,7 @@ func hide_cube() -> void:
 	# disable processing on this node and all children to help with performance
 	process_mode = Node.PROCESS_MODE_DISABLED # disable to help with performance
 
-func cut(saber: LightSaber, _cut_speed: Vector3, cut_plane: Plane, _controller: BeepSaberController) -> void:
+func cut(saber: LightSaber, _cut_speed: Vector3, cut_plane: Plane, _controller: SaberInput) -> void:
 	#_cut_speed = _cut_speed.rotated(Vector3(0,1,0),-rotation.x)
 	if saber.type == which_saber or Map.one_saber or Settings.handedness != 0:
 		Scoreboard.chain_link_cut(transform.origin, lane_rotation)

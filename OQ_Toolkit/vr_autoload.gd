@@ -130,26 +130,15 @@ func load_json_file(filename: String) -> Dictionary:
 
 # Global accessors to the tracked vr objects; they will be set by the scripts attached
 # to the OQ_ objects
-var leftController: BeepSaberController
-var rightController: BeepSaberController
+var leftController: SaberInput
+var rightController: SaberInput
 var vrOrigin: XROrigin3D
 var vrCamera: XRCamera3D
 
-# these two variable point to leftController/rightController
-# and are swapped when calling
-var dominantController: XRController3D = rightController
-var nonDominantController: XRController3D = leftController
-
-func set_dominant_controller_left(is_left_handed: bool) -> void:
-	if (is_left_handed):
-		dominantController = leftController
-		nonDominantController = rightController
-	else:
-		dominantController = rightController
-		nonDominantController = leftController
-		
-func is_dominant_controller_left() -> bool:
-	return dominantController == leftController
+## The hand that drives menus (laser pointer, scrolling). Follows Settings.left_handed, like the
+## UIRaycast activation in BeepSaber_Game. Replaces the never-set dominantController (finding #3).
+func ui_controller() -> SaberInput:
+	return leftController if Settings.left_handed else rightController
 
 ###############################################################################
 # Global defines used across the toolkit
@@ -177,7 +166,7 @@ var xr_interface: XRInterface
 func _on_openxr_pose_recentered() -> void:
 	emit_signal("pose_recentered")
 
-func initialize(origin: XROrigin3D, camera: XRCamera3D, left_hand: BeepSaberController, right_hand: BeepSaberController,
+func initialize(origin: XROrigin3D, camera: XRCamera3D, left_hand: SaberInput, right_hand: SaberInput,
 	render_scale: float = 1.0) -> void:
 	_init_vr_log()
 	

@@ -6,7 +6,7 @@
 [ext_resource type="PackedScene" uid="uid://iglrdadxsqw4" path="res://game/Wall/Wall.tscn" id="3_73652"]
 [ext_resource type="PackedScene" uid="uid://iiatb07725bg" path="res://game/SpectatorWindow.tscn" id="6_g42ih"]
 [ext_resource type="PackedScene" uid="uid://b08nwxm66uyir" path="res://game/vr_goggles.glb" id="7_e6irq"]
-[ext_resource type="Script" uid="uid://cy4001h8jxcs8" path="res://game/scripts/BeepSaberController.gd" id="8_5lcn1"]
+[ext_resource type="Script" uid="uid://dsfj2oivn3oo2" path="res://game/scripts/input/SaberInput.gd" id="8_5lcn1"]
 [ext_resource type="Shader" uid="uid://ck4o32tlsnvoh" path="res://game/vr_goggles.gdshader" id="8_7x23q"]
 [ext_resource type="Script" uid="uid://b5caopw03s26u" path="res://game/BeepSaber_Game.gd" id="9"]
 [ext_resource type="PackedScene" uid="uid://n1wrym3osxb8" path="res://game/LightSaber.tscn" id="10"]
@@ -149,33 +149,39 @@ mesh = SubResource("TextMesh_p7n0m")
 layers = 2
 material_override = SubResource("ShaderMaterial_0pkk4")
 
-[node name="LeftController" type="XRController3D" parent="XROrigin3D" unique_id=1280202714]
+[node name="LeftXRController" type="XRController3D" parent="XROrigin3D" unique_id=1280202714]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.25, 1.5, -0.5)
 tracker = &"left_hand"
 pose = &"aim"
+
+[node name="LeftHand" type="Node3D" parent="XROrigin3D" unique_id=1280202777]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.25, 1.5, -0.5)
 script = ExtResource("8_5lcn1")
 
-[node name="LeftLightSaber" parent="XROrigin3D/LeftController" unique_id=1997736227 node_paths=PackedStringArray("song_player_ref") instance=ExtResource("10")]
+[node name="LeftLightSaber" parent="XROrigin3D/LeftHand" unique_id=1997736227 node_paths=PackedStringArray("song_player_ref") instance=ExtResource("10")]
 song_player_ref = NodePath("../../../SongPlayer")
 
-[node name="UIRaycast" parent="XROrigin3D/LeftController/LeftLightSaber" unique_id=1534991990 node_paths=PackedStringArray("controller") instance=ExtResource("12")]
+[node name="UIRaycast" parent="XROrigin3D/LeftHand/LeftLightSaber" unique_id=1534991990 node_paths=PackedStringArray("controller") instance=ExtResource("12")]
 transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0, 0, 0)
 active = false
 ui_raycast_length = 5.0
 controller = NodePath("../..")
 
-[node name="RightController" type="XRController3D" parent="XROrigin3D" unique_id=771868762]
+[node name="RightXRController" type="XRController3D" parent="XROrigin3D" unique_id=771868762]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 1.5, -0.5)
 tracker = &"right_hand"
 pose = &"aim"
 show_when_tracked = true
+
+[node name="RightHand" type="Node3D" parent="XROrigin3D" unique_id=771868799]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.25, 1.5, -0.5)
 script = ExtResource("8_5lcn1")
 
-[node name="RightLightSaber" parent="XROrigin3D/RightController" unique_id=276359046 node_paths=PackedStringArray("song_player_ref") instance=ExtResource("10")]
+[node name="RightLightSaber" parent="XROrigin3D/RightHand" unique_id=276359046 node_paths=PackedStringArray("song_player_ref") instance=ExtResource("10")]
 type = 1
 song_player_ref = NodePath("../../../SongPlayer")
 
-[node name="UIRaycast" parent="XROrigin3D/RightController/RightLightSaber" unique_id=1294339549 node_paths=PackedStringArray("controller") instance=ExtResource("12")]
+[node name="UIRaycast" parent="XROrigin3D/RightHand/RightLightSaber" unique_id=1294339549 node_paths=PackedStringArray("controller") instance=ExtResource("12")]
 transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0, 0, 0)
 ui_raycast_length = 5.0
 controller = NodePath("../..")
@@ -325,8 +331,8 @@ main_menu_ref = NodePath("../MainMenu_OQ_UI2DCanvas/BeepSaberMainMenu")
 [connection signal="finished" from="SongPlayer" to="." method="_on_song_ended"]
 [connection signal="area_entered" from="XROrigin3D/XRCamera3D/PlayerHead" to="." method="_on_PlayerHead_area_entered"]
 [connection signal="area_exited" from="XROrigin3D/XRCamera3D/PlayerHead" to="." method="_on_PlayerHead_area_exited"]
-[connection signal="profile_changed" from="XROrigin3D/LeftController" to="." method="_on_left_controller_profile_changed"]
-[connection signal="profile_changed" from="XROrigin3D/RightController" to="." method="_on_right_controller_profile_changed"]
+[connection signal="profile_changed" from="XROrigin3D/LeftXRController" to="." method="_on_left_controller_profile_changed"]
+[connection signal="profile_changed" from="XROrigin3D/RightXRController" to="." method="_on_right_controller_profile_changed"]
 [connection signal="difficulty_changed" from="MainMenu_OQ_UI2DCanvas/BeepSaberMainMenu" to="." method="_on_BeepSaberMainMenu_difficulty_changed"]
 [connection signal="settings_requested" from="MainMenu_OQ_UI2DCanvas/BeepSaberMainMenu" to="." method="_settings_button"]
 [connection signal="start_map" from="MainMenu_OQ_UI2DCanvas/BeepSaberMainMenu" to="." method="start_map"]

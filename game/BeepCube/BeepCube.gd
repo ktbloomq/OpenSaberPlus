@@ -132,7 +132,7 @@ func set_arc_head() -> void:
 func set_arc_tail() -> void:
 	arc_tail = true
 
-func cut(saber: LightSaber, cut_speed: Vector3, cut_plane: Plane, controller: BeepSaberController) -> void:
+func cut(saber: LightSaber, cut_speed: Vector3, cut_plane: Plane, controller: SaberInput) -> void:
 	# compute the angle between the cube orientation and the cut direction
 	cut_speed = cut_speed.rotated(Vector3(0,1,0), -rotation.y)
 	var cut_direction_xy := -Vector3(cut_speed.x, cut_speed.y, 0.0).normalized()

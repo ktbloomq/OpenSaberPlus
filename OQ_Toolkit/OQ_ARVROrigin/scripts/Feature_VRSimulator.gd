@@ -12,6 +12,10 @@ const info_label_visible := true
 var left_controller_node: Node3D
 var right_controller_node: Node3D
 
+# SaberInput providers for the two hands (game/scripts/input/SimSaberInput.gd)
+var left_input := SimSaberInput.new()
+var right_input := SimSaberInput.new()
+
 var info_label: Label
 var info_rect: ColorRect
 
@@ -29,6 +33,13 @@ const info_text := """VR Simulator Keys:
 	'r': reset controller positions
 """
 
+func _exit_tree() -> void:
+	if vr.leftController:
+		vr.leftController.remove_provider(left_input)
+	if vr.rightController:
+		vr.rightController.remove_provider(right_input)
+
+
 func _ready() -> void:
 	# set up everything for simulation
 	left_controller_node = Node3D.new()
@@ -36,6 +47,14 @@ func _ready() -> void:
 
 	right_controller_node = Node3D.new()
 	vr.vrCamera.add_child(right_controller_node)
+
+	# Write the simulated buttons before the hands read them (SaberInput runs at priority -10).
+	process_physics_priority = -20
+
+	left_input.target = left_controller_node
+	right_input.target = right_controller_node
+	vr.leftController.add_provider(left_input)
+	vr.rightController.add_provider(right_input)
 
 
 	# show some keyboard info in a UI overlay
@@ -65,10 +84,12 @@ func _reset_controller_position() -> void:
 
 # moves the ARVRController nodes to the simulated position
 func _update_virtual_controller_position() -> void:
-	if (vr.leftController && left_controller_node):
-		vr.leftController.global_transform = left_controller_node.global_transform
-	if (vr.rightController && right_controller_node):
-		vr.rightController.global_transform = right_controller_node.global_transform
+	# Apply immediately so the sabers follow within the same frame; the providers keep copying
+	# these nodes' transforms every frame as well.
+	if vr.leftController and vr.leftController.active_provider == left_input:
+		left_input.update_pose(vr.leftController)
+	if vr.rightController and vr.rightController.active_provider == right_input:
+		right_input.update_pose(vr.rightController)
 
 func _is_interact_left() -> bool:
 	return Input.is_key_pressed(KEY_CTRL)
@@ -113,26 +134,11 @@ func _update_keyboard(dt: float) -> void:
 	var button_AX := Input.is_key_pressed(KEY_KP_1) || Input.is_key_pressed(KEY_1)
 	var button_trigger := Input.is_key_pressed(KEY_KP_0) || Input.is_key_pressed(KEY_0) || Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	
-	vr.leftController.trigger_last_frame = vr.leftController.trigger
-	vr.leftController.ax_last_frame = vr.leftController.ax
-	vr.leftController.by_last_frame = vr.leftController.by
-	vr.rightController.trigger_last_frame = vr.rightController.trigger
-	vr.rightController.ax_last_frame = vr.rightController.ax
-	vr.rightController.by_last_frame = vr.rightController.by
-	
-	vr.leftController.trigger_last_frame = vr.leftController.trigger
-	vr.leftController.ax_last_frame = vr.leftController.ax
-	vr.leftController.by_last_frame = vr.leftController.by
-	vr.rightController.trigger_last_frame = vr.rightController.trigger
-	vr.rightController.ax_last_frame = vr.rightController.ax
-	vr.rightController.by_last_frame = vr.rightController.by
-	
-	vr.leftController.trigger = button_trigger
-	vr.leftController.by = button_BY
-	vr.leftController.ax = button_AX
-	vr.rightController.trigger = button_trigger
-	vr.rightController.by = button_BY
-	vr.rightController.ax = button_AX
+	# Both hands share the same keys, as before.
+	for p: SimSaberInput in [left_input, right_input]:
+		p.trigger = button_trigger
+		p.by = button_BY
+		p.ax = button_AX
 
 
 func _input(event: InputEvent) -> void:
