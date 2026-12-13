@@ -160,7 +160,7 @@ var controller_setup: ControllerSetup
 
 ## Opens the controller setup overlay (settings button, F2, or automatically on first start).
 func open_controller_setup() -> void:
-	if is_instance_valid(controller_setup):
+	if is_instance_valid(controller_setup) and not controller_setup.is_queued_for_deletion():
 		return
 	controller_setup = (load("res://game/ui/ControllerSetup/ControllerSetup.gd") as GDScript).new() as ControllerSetup
 	add_child(controller_setup)
@@ -178,8 +178,22 @@ func _maybe_open_controller_setup() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_F2:
-		open_controller_setup()
+	var key := event as InputEventKey
+	if key == null or not key.pressed or key.echo:
+		return
+	match key.keycode:
+		KEY_F2:
+			open_controller_setup()
+		KEY_R:
+			# The simulator resets its virtual hands on R; do the same for motion controllers.
+			recenter_motion_controllers()
+
+
+## Point both motion-controlled sabers at the screen (see MotionSaberInput.recenter()).
+func recenter_motion_controllers() -> void:
+	for m: MotionSaberInput in [left_motion, right_motion]:
+		if m and m.device() >= 0 and m.recenter():
+			m.rumble(0.4, 0.15)
 
 func show_MapSourceDialogs(showing: bool = true) -> void:
 	map_source_dialogs.visible = showing
@@ -522,9 +536,7 @@ func recenter():
 	xr_origin.rotation.y -= xr_camera.global_rotation.y
 	xr_origin.position -= (xr_camera.global_position * Vector3(1,0,1)) - Vector3(0,0,1)
 	# Motion controllers: whatever they point at now becomes "the screen".
-	for m: MotionSaberInput in [left_motion, right_motion]:
-		if m and m.is_active():
-			m.recenter()
+	recenter_motion_controllers()
 
 func _set_hand(right: bool, hand: bool) -> void:
 	var angle_offset := -45. if hand else 0.

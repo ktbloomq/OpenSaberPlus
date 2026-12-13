@@ -25,13 +25,13 @@ var yaw_offset := 0.0
 var initialized := false
 
 
-## Start from a still accelerometer reading: tilt from gravity; the initial yaw puts device +Z
-## (SDL: toward the player) on world +Z.
+## Start from a still accelerometer reading: tilt from gravity (accel points up at rest); the
+## initial yaw puts device +Z (SDL: toward the player) on world +Z.
 func init_from_accel(accel: Vector3) -> void:
 	if accel.length() < 1e-6:
 		q = Quaternion.IDENTITY
 	else:
-		var q1 := _arc(-accel.normalized(), Vector3.UP)
+		var q1 := _arc(accel.normalized(), Vector3.UP)
 		var f := q1 * Vector3.BACK
 		var yaw := atan2(f.x, f.z) if Vector2(f.x, f.z).length() > 1e-3 else 0.0
 		q = (Quaternion(Vector3.UP, -yaw) * q1).normalized()
@@ -49,7 +49,7 @@ func step(dt: float, gyro: Vector3, accel: Vector3) -> void:
 		q = (q * Quaternion(g / m, m * dt)).normalized()
 	var an := accel.length()
 	if absf(an - GRAVITY) < still_accel_tolerance and m < still_gyro:
-		var c := _arc(q * (accel / an), Vector3.DOWN)
+		var c := _arc(q * (accel / an), Vector3.UP)
 		q = (Quaternion.IDENTITY.slerp(c, tilt_gain) * q).normalized()
 
 
@@ -101,6 +101,12 @@ static func _arc(a: Vector3, b: Vector3) -> Quaternion:
 	return Quaternion(a, b)
 
 
-## Rotation taking hand-local -Z (the saber/laser direction) onto device_axis.
-static func hand_to_device(device_axis: Vector3) -> Quaternion:
-	return _arc(Vector3.FORWARD, device_axis.normalized())
+## Rotation taking the hand-local pointing axis (where the saber/laser points in the hand node's
+## frame) onto device_axis.
+static func hand_to_device(device_axis: Vector3, hand_axis := Vector3.FORWARD) -> Quaternion:
+	return _arc(hand_axis.normalized(), device_axis.normalized())
+
+
+## True when the last sample looked still enough to trust the accelerometer for tilt.
+static func is_still(gyro: Vector3, accel: Vector3) -> bool:
+	return gyro.length() < 0.5 and absf(accel.length() - GRAVITY) < 1.0

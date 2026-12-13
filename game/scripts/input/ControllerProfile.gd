@@ -28,8 +28,8 @@ static func make_key(guid: String, serial: String) -> String:
 
 
 ## Built-in defaults. Joy-Con values come from test/fixtures/joycon/README.md (SDL vertical mode):
-## ZL/ZR are axes 4/5, -/+ are buttons 4/6, stick clicks 7/8. Ready stance on hardware: left
-## device -X up, right +X up, so those are the blade axes.
+## ZL/ZR are axes 4/5, -/+ are buttons 4/6, stick clicks 7/8. Ready stance on hardware (SDL
+## accelerometer points up at rest): left device +X up, right -X up, so those are the blade axes.
 static func default_for(device_info: Dictionary) -> ControllerProfile:
 	var p := ControllerProfile.new()
 	p.key = make_key(str(device_info.get("guid", "")), str(device_info.get("serial", "")))
@@ -37,11 +37,11 @@ static func default_for(device_info: Dictionary) -> ControllerProfile:
 	var hint := hand_hint_of(device_info)
 	p.hand_hint = hint
 	if is_nintendo(device_info) and hint == "L":
-		p.blade_axis = Vector3.LEFT
+		p.blade_axis = Vector3.RIGHT
 		p.roles = {"select": ["a4"], "pause": ["b4"], "recenter": ["b7"]}
 		p.stick = Vector2i(0, 1)
 	elif is_nintendo(device_info) and hint == "R":
-		p.blade_axis = Vector3.RIGHT
+		p.blade_axis = Vector3.LEFT
 		p.roles = {"select": ["a5"], "pause": ["b6"], "recenter": ["b8"]}
 		p.stick = Vector2i(2, 3)
 	else:

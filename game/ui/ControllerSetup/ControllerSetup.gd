@@ -21,6 +21,9 @@ var _last_gyro: Dictionary = {}
 var _rate_window_start := 0
 var _rates: Dictionary = {}
 var _capture_hand := ""          # "L"/"R" while waiting for a button press
+var done_button: Button
+
+const HELP := "Close: Done, Esc, F2, or − / + on a Joy-Con.   Aim: point the controllers at the screen and use Recenter, or hold a stick in for half a second (R on the keyboard also recenters). ZL/ZR click in menus; − / + pause in songs."
 var _busy := false
 
 
@@ -37,30 +40,32 @@ func _ready() -> void:
 
 
 func _build() -> void:
+	# Full-window layout so nothing can end up off-screen, whatever the window size.
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(root)
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.6)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(dim)
+	root.add_child(dim)
+	var outer := MarginContainer.new()
+	outer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "right", "top", "bottom"]:
+		outer.add_theme_constant_override("margin_" + side, 24)
+	root.add_child(outer)
 	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	panel.custom_minimum_size = Vector2(720, 420)
-	panel.position = -panel.custom_minimum_size / 2
-	panel.anchor_left = 0.5
-	panel.anchor_top = 0.5
-	panel.anchor_right = 0.5
-	panel.anchor_bottom = 0.5
-	add_child(panel)
+	outer.add_child(panel)
 	var margin := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
-		margin.add_theme_constant_override("margin_" + side, 16)
+		margin.add_theme_constant_override("margin_" + side, 12)
 	panel.add_child(margin)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
+	v.add_theme_constant_override("separation", 8)
 	margin.add_child(v)
 
 	var title := Label.new()
 	title.text = "Controllers"
-	title.add_theme_font_size_override("font_size", 28)
+	title.add_theme_font_size_override("font_size", 24)
 	v.add_child(title)
 
 	_warning = Label.new()
@@ -69,8 +74,16 @@ func _build() -> void:
 	_warning.text = "The two Joy-Cons are merged into one device, so only one gyro works. Quit and start the game with ./run-tv.sh."
 	v.add_child(_warning)
 
+	# Middle part scrolls if the window is small; the buttons below always stay visible.
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	var middle := VBoxContainer.new()
+	middle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(middle)
 	_list = VBoxContainer.new()
-	v.add_child(_list)
+	middle.add_child(_list)
 
 	var mode_row := HBoxContainer.new()
 	var mode_label := Label.new()
@@ -84,23 +97,26 @@ func _build() -> void:
 		Settings.input_mode = Settings.INPUT_MODES[i]
 		Settings.save())
 	mode_row.add_child(_mode)
-	v.add_child(mode_row)
+	middle.add_child(mode_row)
+
+	_status = Label.new()
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status.text = HELP
+	middle.add_child(_status)
 
 	var grid := GridContainer.new()
 	grid.columns = 4
 	v.add_child(grid)
+	_add_button(grid, "Recenter (aim)…", _recenter_countdown)
 	_add_button(grid, "Assign left…", func() -> void: _start_capture("L"))
 	_add_button(grid, "Assign right…", func() -> void: _start_capture("R"))
 	_add_button(grid, "Swap hands", func() -> void: registry.swap_hands())
-	_add_button(grid, "Reset to defaults", func() -> void: registry.reset_to_defaults())
 	_add_button(grid, "Calibrate gyro…", _calibrate_gyro)
 	_add_button(grid, "Capture grip…", _capture_grip)
+	_add_button(grid, "Reset to defaults", func() -> void: registry.reset_to_defaults())
 	_add_button(grid, "Done", close)
-
-	_status = Label.new()
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.text = "To aim, point a controller at the screen and hold its stick in for half a second. ZL/ZR clicks in menus; − / + pause."
-	v.add_child(_status)
+	done_button = _buttons[_buttons.size() - 1]
 
 
 func _add_button(parent: Control, text: String, cb: Callable) -> void:
@@ -180,21 +196,27 @@ func _start_capture(hand: String) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if _capture_hand.is_empty():
+	if not _capture_hand.is_empty():
+		if event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_ESCAPE:
+			_capture_hand = ""
+			_status.text = "Cancelled."
+			get_viewport().set_input_as_handled()
+		elif event is InputEventJoypadButton and (event as InputEventJoypadButton).pressed:
+			var dev := event.device
+			var ok := registry.assign(_capture_hand, dev)
+			_status.text = ("%s hand: %s" % ["Left" if _capture_hand == "L" else "Right", registry.devices[dev]["name"]]) if ok \
+				else "That device has no motion sensors, so it can't be a saber."
+			if ok:
+				registry.source.vibrate(dev, 0.5, 0.5, 0.15)
+			_capture_hand = ""
+			get_viewport().set_input_as_handled()
 		return
-	if event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_ESCAPE:
-		_capture_hand = ""
-		_status.text = "Cancelled."
+	if event.is_echo():
+		return
+	var key := event as InputEventKey
+	if (key and key.pressed and key.keycode in [KEY_ESCAPE, KEY_F2]) or event.is_action_pressed(&"pause"):
 		get_viewport().set_input_as_handled()
-	elif event is InputEventJoypadButton and (event as InputEventJoypadButton).pressed:
-		var dev := event.device
-		var ok := registry.assign(_capture_hand, dev)
-		_status.text = ("%s hand: %s" % ["Left" if _capture_hand == "L" else "Right", registry.devices[dev]["name"]]) if ok \
-			else "That device has no motion sensors, so it can't be a saber."
-		if ok:
-			registry.source.vibrate(dev, 0.5, 0.5, 0.15)
-		_capture_hand = ""
-		get_viewport().set_input_as_handled()
+		close()
 
 
 func _motion_devices() -> Array[int]:
@@ -243,7 +265,7 @@ func _capture_grip() -> void:
 			sums[dev] = (sums.get(dev, Vector3.ZERO) as Vector3) + registry.source.accel(dev)
 		await get_tree().process_frame
 	for dev in devs:
-		var up := -(sums[dev] as Vector3)
+		var up := sums[dev] as Vector3  # SDL: the accelerometer points up at rest
 		if up.length() > 1e-3:
 			registry.profile_of(dev).blade_axis = _snap_axis(up.normalized())
 			registry.save_profile(dev)
@@ -257,6 +279,24 @@ static func _snap_axis(v: Vector3) -> Vector3:
 		if v.dot(a) > 0.94:
 			return a
 	return v
+
+
+func _recenter_countdown() -> void:
+	if _busy:
+		return
+	_busy = true
+	for n in [3, 2, 1]:
+		_status.text = "Point both controllers at the middle of the screen… %d" % n
+		await get_tree().create_timer(1.0).timeout
+	var game := GlobalReferences.main_game_scene as BeepSaber_Game
+	var done: PackedStringArray = []
+	if game:
+		for m: MotionSaberInput in [game.left_motion, game.right_motion]:
+			if m and m.device() >= 0 and m.recenter():
+				done.append("left" if m.hand == "L" else "right")
+	_status.text = ("Recentered: %s." % ", ".join(done)) if not done.is_empty() \
+		else "Couldn't recenter: point the controllers at the screen (not straight up) and try again."
+	_busy = false
 
 
 func close() -> void:

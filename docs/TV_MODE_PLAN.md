@@ -209,6 +209,12 @@ H: on the TV, open controller setup, check that the Joy-Cons are pre-assigned an
   - T1: the filter (9), the registry (9) and the motion provider (7).
   - T2 on the fixtures: ready stance worst 17.3° (L) and 13.1° (R) from vertical (gate 20°). Rest drift 0.22 °/min for R after 5 s of bias calibration (gate 3 °/min), matching flick_lab.
   - T3: boot with fake Joy-Cons. The hands switch to motion, − pauses, grip buttons don't, and the setup screen auto-opens and assigns by button.
+- **Fixes after the first hardware test (H3):**
+  - **Gravity sign.** SDL's accelerometer reads +1 g pointing *up* at rest (SDL_sensor.h). The filter and flick_lab took −accel as up, so the world was upside down and the blade defaults were inverted. Fixed. The Joy-Con defaults are now L +X and R −X. flick_lab's results are identical because its swipe formula carried the opposite sign; both are now written in the physical convention.
+  - **Pointing axis.** The saber is tilted −48° inside the hand node (a VR grip offset), so mapping the device axis onto hand −Z made the saber sweep a cone when the controller rolled. Now the actual saber/laser axis (`SaberInput.pointing_axis()`) is mapped onto the device blade axis.
+  - **Setup screen.** It was positioned off-screen (an anchor bug), and the only way to close it was the Done button. It now uses a full-window layout with a scrolling middle and buttons that stay visible; a test checks every button is inside a 960×540 window. It closes with Done, Esc, F2 or −/+.
+  - **Recenter.** Added a Recenter (3-2-1) button on the setup screen and the R key, next to the stick hold and Settings → Recenter. When the controller is held still, recenter also resets tilt from gravity.
+  - **Joy-Con A.** Positional button 1 now also counts as ui_accept, so the Nintendo A button confirms.
 - Deferred: `BotSaberInput` moves to Phase 4, where the judge gives it something to test. The main-menu button is not added (Settings and F2 cover it). A Linux export preset can't place `run-tv.sh` next to the binary, so copy it there by hand.
 
 ### Phase 4: Flick detector and judge (the gameplay)

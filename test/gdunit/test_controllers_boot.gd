@@ -96,3 +96,60 @@ func test_no_controllers_keeps_keyboard_and_no_popup() -> void:
 	runner.simulate_key_pressed(KEY_F2)
 	await runner.simulate_frames(3)
 	assert_bool(is_instance_valid(game.controller_setup)).is_true()
+
+
+func _open_setup(runner: GdUnitSceneRunner) -> ControllerSetup:
+	var game := runner.scene() as BeepSaber_Game
+	game.open_controller_setup()
+	await runner.simulate_frames(3)
+	return game.controller_setup
+
+
+func test_setup_fits_the_window_and_every_button_is_visible() -> void:
+	src.connect_device(0, FakeJoypadSource.joycon("L", "l1"))
+	src.connect_device(1, FakeJoypadSource.joycon("R", "r1"))
+	src.connect_device(2, FakeJoypadSource.keyboard())
+	var runner := scene_runner(MAIN_SCENE)
+	await _game(runner)
+	# Headless windows are 64x64; use the project's base size (the smallest real window).
+	var old_size := get_tree().root.size
+	get_tree().root.size = Vector2i(960, 540)
+	var setup: ControllerSetup = await _open_setup(runner)
+	await runner.simulate_frames(2)
+	var view := setup.get_viewport().get_visible_rect()
+	get_tree().root.size = old_size
+	assert_vector(view.size).is_equal(Vector2(960, 540))
+	for b in setup._buttons:
+		assert_bool(view.encloses(b.get_global_rect())).override_failure_message(
+			"button '%s' at %s is outside the window %s" % [b.text, b.get_global_rect(), view]).is_true()
+
+
+func test_setup_closes_with_escape_f2_and_minus() -> void:
+	src.connect_device(0, FakeJoypadSource.joycon("L", "l1"))
+	src.connect_device(1, FakeJoypadSource.joycon("R", "r1"))
+	var runner := scene_runner(MAIN_SCENE)
+	var game: BeepSaber_Game = await _game(runner)
+	for how in ["esc", "f2", "minus", "done"]:
+		await _open_setup(runner)
+		assert_bool(is_instance_valid(game.controller_setup)).is_true()
+		match how:
+			"esc":
+				runner.simulate_key_pressed(KEY_ESCAPE)
+			"f2":
+				runner.simulate_key_pressed(KEY_F2)
+			"minus":
+				var ev := InputEventJoypadButton.new()
+				ev.device = 0
+				ev.button_index = JOY_BUTTON_BACK
+				ev.pressed = true
+				Input.parse_input_event(ev)
+				await runner.simulate_frames(1)
+				ev = ev.duplicate()
+				ev.pressed = false
+				Input.parse_input_event(ev)
+			"done":
+				game.controller_setup.done_button.pressed.emit()
+		await runner.simulate_frames(3)
+		assert_bool(is_instance_valid(game.controller_setup)).override_failure_message("did not close with " + how).is_false()
+	# Still in song selection: closing with Esc / minus must not have paused or changed state.
+	assert_object(game.gamestate).is_same(game.gamestate_mapselection)

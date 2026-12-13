@@ -110,6 +110,15 @@ func pause_just_pressed() -> bool:
 	return by_just_pressed() or menu_just_pressed()
 
 
+## Direction the saber (and its menu laser) points, in this node's local frame. The LightSaber
+## child is tilted (-48 deg about X for VR grips), so this is not simply -Z.
+func pointing_axis() -> Vector3:
+	for c in get_children():
+		if c is LightSaber:
+			return ((c as Node3D).transform.basis * Vector3.UP).normalized()
+	return Vector3.FORWARD
+
+
 func get_thumbstick() -> Vector2:
 	return active_provider.get_thumbstick() if active_provider else Vector2.ZERO
 

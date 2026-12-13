@@ -35,7 +35,7 @@ static func dualsense(serial := "") -> Dictionary:
 
 func connect_device(dev: int, info_dict: Dictionary) -> void:
 	infos[dev] = info_dict
-	accels[dev] = Vector3(0, -9.81, 0)
+	accels[dev] = Vector3(0, 9.81, 0)  # flat on a table; SDL accel points up
 	gyros[dev] = Vector3.ZERO
 	connection_changed.emit(dev, true)
 

@@ -85,7 +85,7 @@ func update_pose(h: SaberInput) -> void:
 	var off := wrist_offset
 	if hand == "L":
 		off.x = -off.x
-	var rot := Basis(filter.world_q() * AttitudeFilter.hand_to_device(profile().blade_axis))
+	var rot := Basis(filter.world_q() * AttitudeFilter.hand_to_device(profile().blade_axis, h.pointing_axis()))
 	h.global_transform = Transform3D(yaw * rot, cam * off)
 
 
@@ -127,8 +127,17 @@ func _update_recenter() -> void:
 		_recenter_since = -1
 
 
-## Point this hand's blade at the screen. False if it points (almost) straight up or down.
+## Point this hand's blade at the screen. If the controller is held still, tilt is also re-read
+## from gravity first (a full reset). False if the blade points (almost) straight up or down.
 func recenter() -> bool:
+	var dev := device()
+	if dev >= 0:
+		var g := registry.source.gyro(dev)
+		var a := registry.source.accel(dev)
+		if AttitudeFilter.is_still(g, a):
+			var yaw := filter.yaw_offset
+			filter.init_from_accel(a)
+			filter.yaw_offset = yaw
 	return filter.recenter(profile().blade_axis)
 
 

@@ -103,8 +103,8 @@ func test_profile_round_trip() -> void:
 func test_joycon_default_profiles_match_hardware_map() -> void:
 	src.connect_device(0, FakeJoypadSource.joycon("L", "l1"))
 	src.connect_device(1, FakeJoypadSource.joycon("R", "r1"))
-	assert_vector(reg.profile_of(0).blade_axis).is_equal(Vector3.LEFT)
-	assert_vector(reg.profile_of(1).blade_axis).is_equal(Vector3.RIGHT)
+	assert_vector(reg.profile_of(0).blade_axis).is_equal(Vector3.RIGHT)  # left Joy-Con: +X up when upright
+	assert_vector(reg.profile_of(1).blade_axis).is_equal(Vector3.LEFT)   # right Joy-Con: -X up
 	assert_array(reg.profile_of(0).specs("pause")).is_equal(["b4"])   # minus
 	assert_array(reg.profile_of(1).specs("pause")).is_equal(["b6"])   # plus
 	assert_array(reg.profile_of(0).specs("select")).is_equal(["a4"])  # ZL
