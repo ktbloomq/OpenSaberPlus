@@ -167,6 +167,13 @@ Exit: `test/run_tests.sh` green.
 - Fix finding #4 (`vr_slider` hand choice).
 
 Agent tests: T1 for SaberInput edge logic, T3 boot with the sim provider, and a grep check that no gameplay file references `BeepSaberController` any more.
+
+**Done (tv/p2-input).** As built:
+- `game/scripts/input/`: `SaberInput` (Node3D, one per hand: pose = its transform, button edges, `movement_aabb`, rumble, `pause_just_pressed()`, `get_thumbstick()`), `SaberInputProvider` (base), `XRSaberInput`, `SimSaberInput`.
+- Each hand holds an ordered provider list, and the **first active provider wins**. The XR provider is registered first and is active only while OpenXR tracks the controller. The simulator registers its own providers, active when not in VR. Phase 3 inserts the Joy-Con provider the same way. On handover, a button that's already held isn't reported as a fresh press.
+- Scene: `XROrigin3D/LeftHand` and `RightHand` (SaberInput) now carry the sabers. `LeftXRController` and `RightXRController` are plain tracked XR nodes that the XR provider reads from.
+- `vr.ui_controller()` replaces the never-set `dominantController` (finding #3). `vr_slider` uses it (finding #4). The simulator's duplicated button block is gone (finding #5).
+- The `pause` action is Escape, joypad Start (+) and Back (−). `ui_accept` and the arrow actions have their joypad events back (A, D-pad, left stick). Space stays out of `ui_accept` because it's the simulator's duck key.
 H: desktop mode still works: menus, a full song, pause/resume, left-handed mode.
 
 ### Phase 3: Motion-controller provider, setup screen, pose and menus

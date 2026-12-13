@@ -13,7 +13,7 @@ class_name LightSaber
 @onready var _ray_cast := $RayCast3D as RayCast3D
 @onready var _swing_cast := $SwingableRayCast as SwingableRayCast
 @onready var saber_visual := $saber_holder.get_child(0) as DefaultSaber
-@onready var controller := get_parent() as BeepSaberController
+@onready var controller := get_parent() as SaberInput
 @onready var collision_shape := $CollisionShape3D as CollisionShape3D
 @onready var collision_cylinder := collision_shape.shape as CylinderShape3D
 

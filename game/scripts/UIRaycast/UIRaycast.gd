@@ -4,7 +4,7 @@ class_name UIRaycast
 @export var active := true
 @export var ui_raycast_length := 3.0
 var ui_mesh_length := 1.0
-@export var controller: BeepSaberController
+@export var controller: SaberInput
 
 @onready var ui_raycast := $RayCastPosition/RayCast3D as RayCast3D
 @onready var ui_raycast_mesh := $RayCastPosition/RayCastMesh as MeshInstance3D
