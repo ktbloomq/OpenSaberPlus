@@ -116,3 +116,15 @@ func test_merged_joycons_flagged() -> void:
 		"vendor": 0x057E, "product": 0x2008, "motion": true})
 	assert_bool(reg.merged_joycons_detected()).is_true()
 	assert_int(reg.device_for_hand("L")).is_equal(-1)
+
+
+func test_version_1_config_drops_inverted_blade_axes() -> void:
+	src.connect_device(0, FakeJoypadSource.joycon("L", "l1"))
+	var cfg := ConfigFile.new()
+	cfg.set_value("assignment", "L", "")
+	cfg.set_value("device:" + reg.key_of(0), "blade_axis", Vector3.LEFT)  # v1 default for L
+	cfg.set_value("device:" + reg.key_of(0), "gyro_calibration", {"gyroscope_offset": Vector3(0.1, 0, 0)})
+	cfg.save(cfg_path)
+	var reg2 := _new_registry()
+	assert_vector(reg2.profile_of(0).blade_axis).is_equal(Vector3.RIGHT)
+	assert_dict(reg2.profile_of(0).gyro_calibration).contains_keys(["gyroscope_offset"])

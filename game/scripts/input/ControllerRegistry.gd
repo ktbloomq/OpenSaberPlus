@@ -10,6 +10,8 @@ signal devices_changed
 signal assignment_changed
 
 const HANDS: PackedStringArray = ["L", "R"]
+## 2: blade axes use the physical gravity sign (version 1 files have them inverted).
+const CONFIG_VERSION := 2
 
 var config_path := "user://controllers.cfg"
 var source: JoypadSource
@@ -52,7 +54,10 @@ func profile_of(device: int) -> ControllerProfile:
 	var k := key_of(device)
 	if not profiles.has(k):
 		profiles[k] = ControllerProfile.default_for(devices.get(device, {}) as Dictionary)
-	return profiles[k] as ControllerProfile
+	var p := profiles[k] as ControllerProfile
+	if p.blade_axis == Vector3.ZERO:  # dropped by a config migration: use the default
+		p.blade_axis = ControllerProfile.default_for(devices.get(device, {}) as Dictionary).blade_axis
+	return p
 
 
 func has_motion(device: int) -> bool:
@@ -172,6 +177,7 @@ func load_config() -> void:
 	profiles.clear()
 	if config_path.is_empty() or cfg.load(config_path) != OK:
 		return
+	var version := int(cfg.get_value("meta", "version", 1))
 	for h in HANDS:
 		manual[h] = str(cfg.get_value("assignment", h, ""))
 	for section in cfg.get_sections():
@@ -180,13 +186,17 @@ func load_config() -> void:
 			var d := {}
 			for field in cfg.get_section_keys(section):
 				d[field] = cfg.get_value(section, field)
-			profiles[k] = ControllerProfile.from_dict(k, d)
+			var p := ControllerProfile.from_dict(k, d)
+			if version < 2:
+				p.blade_axis = Vector3.ZERO  # inverted in v1; profile_of() restores the default
+			profiles[k] = p
 
 
 func save_config() -> void:
 	if config_path.is_empty():
 		return
 	var cfg := ConfigFile.new()
+	cfg.set_value("meta", "version", CONFIG_VERSION)
 	for h in HANDS:
 		cfg.set_value("assignment", h, manual[h])
 	for k: String in profiles:
